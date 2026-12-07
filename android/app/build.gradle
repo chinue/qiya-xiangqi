@@ -1,0 +1,38 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+}
+
+android {
+    namespace 'org.qiya.qiya_xiangqi'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'org.qiya.qiya_xiangqi'
+        minSdk 24
+        targetSdk 36
+        versionCode 3
+        versionName '0.1.1'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // A Flutter build on the other branch can leave this generated file in the worktree.
+    sourceSets.main.java.exclude 'io/flutter/plugins/GeneratedPluginRegistrant.java'
+
+    buildTypes {
+        release {
+            // Local trial builds use the existing debug certificate for in-place upgrades.
+            signingConfig signingConfigs.debug
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

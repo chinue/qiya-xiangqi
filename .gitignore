@@ -6,6 +6,12 @@
 *.swp
 .buildlog/
 .history
+/bin/*.apk
+.idea/
+*.iml
+!android/gradlew
+!android/gradlew.bat
+!android/gradle/wrapper/gradle-wrapper.jar
 
 # Flutter repo-specific
 /bin/cache/

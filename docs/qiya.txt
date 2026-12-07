@@ -1,0 +1,3 @@
+我在`D:\code\Git_wz\Mobile\chess\qiya-xiangqi\docs\xiangqi_family_app_design.md`让AI帮我写了一个设计文档，我需要设计一个用于教学的手机app，你可以按照上面的设计进行编写代码，可以在当前电脑上连接的两个安卓机上进行测试，另外我还下载了一些开源项目`D:\code\Git_wz\Mobile\chess\git`，你看看那些可以直接用于当前项目，另外如果后面修改需求，要及时修改设计文档
+
+把编译好的APK带上版本号放在`D:\code\Git_wz\Mobile\chess\qiya-xiangqi\bin`
