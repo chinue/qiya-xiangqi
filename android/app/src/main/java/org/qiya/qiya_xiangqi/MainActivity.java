@@ -444,11 +444,11 @@ public final class MainActivity extends Activity {
         LinearLayout body = screen();
         addHeader(body, "练习题量", this::showSettings);
         add(body, labeledButton(R.drawable.ic_learn, BeginnerCourse.Topic.MOVES.title, MINT, GREEN,
-                () -> showDrillSettings(this::showPracticeSettings)), 5);
+                this::showDrillSettings), 5);
         for (BeginnerCourse.Topic topic : BeginnerCourse.Topic.values()) {
             if (topic == BeginnerCourse.Topic.MOVES) continue;
             add(body, labeledButton(R.drawable.ic_learn, topic.title, MINT, GREEN,
-                    () -> showGroupSettings(topic, this::showPracticeSettings)), 5);
+                    () -> showGroupSettings(topic)), 5);
         }
     }
 
@@ -505,8 +505,6 @@ public final class MainActivity extends Activity {
             add(body, labeledButton(groupIcon(group), label, 0xffffffff, GREEN,
                     () -> generateGroupLesson(group)), 5);
         }
-        add(body, labeledButton(R.drawable.ic_settings, "家长设置", MINT, GREEN,
-                () -> askParent(() -> showGroupSettings(topic, () -> showPracticeGroups(topic)))), 12);
     }
 
     private Drawable groupIcon(PracticeGroup group) {
@@ -562,8 +560,6 @@ public final class MainActivity extends Activity {
             add(body, labeledButton(pieceIcon(drill.piece), drillLabel(drill), 0xffffffff, GREEN,
                     () -> openMovementDrill(drill)), 5);
         }
-        add(body, labeledButton(R.drawable.ic_settings, "家长设置", MINT, GREEN,
-                () -> askParent(() -> showDrillSettings(this::showMovementList))), 12);
     }
 
     private void askParent(Runnable verified) {
@@ -583,23 +579,23 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void showDrillSettings(Runnable back) {
+    private void showDrillSettings() {
         LinearLayout body = screen();
-        addHeader(body, "设置走法题量", back);
+        addHeader(body, "设置走法题量", this::showPracticeSettings);
         for (MovementDrill drill : MovementDrill.values()) {
             add(body, labeledButton(pieceIcon(drill.piece), drill.title + "  " + progress.drillTarget(drill) + " 题",
                     0xffffffff, GREEN, () -> editPracticeTarget(drill.title, progress.drillTarget(drill),
-                            target -> progress.setDrillTarget(drill, target), () -> showDrillSettings(back))), 5);
+                            target -> progress.setDrillTarget(drill, target), this::showDrillSettings)), 5);
         }
     }
 
-    private void showGroupSettings(BeginnerCourse.Topic topic, Runnable back) {
+    private void showGroupSettings(BeginnerCourse.Topic topic) {
         LinearLayout body = screen();
-        addHeader(body, topic.title + "题量", back);
+        addHeader(body, topic.title + "题量", this::showPracticeSettings);
         for (PracticeGroup group : PracticeGroup.of(course, topic)) {
             add(body, labeledButton(groupIcon(group), group.title + "  " + progress.groupTarget(group) + " 题",
                     0xffffffff, GREEN, () -> editPracticeTarget(group.title, progress.groupTarget(group),
-                            target -> progress.setGroupTarget(group, target), () -> showGroupSettings(topic, back))), 5);
+                            target -> progress.setGroupTarget(group, target), () -> showGroupSettings(topic))), 5);
         }
     }
 
