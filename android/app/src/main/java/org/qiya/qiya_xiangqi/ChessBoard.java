@@ -85,15 +85,19 @@ final class ChessBoard extends ViewGroup {
         this.lastTo = lastTo;
         this.playable = playable;
         checked = position.inCheck(position.redTurn) ? position.king(position.redTurn) : -1;
-        if (editing || lastFrom < 0 || checked < 0) {
+        if (editing) {
             tacticNotice = null;
-        } else if (changedPosition && checked >= 0) {
-            boolean mate = !position.hasLegalMove();
-            captureUntil = 0;
-            tacticNotice = noticeImage(mate);
-            long duration = mate ? 2100 : 1500;
-            noticeUntil = SystemClock.uptimeMillis() + duration;
-            postInvalidateDelayed(duration);
+        } else if (changedPosition) {
+            boolean terminal = !position.hasLegalMove();
+            if (terminal || (lastFrom >= 0 && checked >= 0)) {
+                captureUntil = 0;
+                tacticNotice = noticeImage(terminal);
+                long duration = terminal ? 2100 : 1500;
+                noticeUntil = SystemClock.uptimeMillis() + duration;
+                postInvalidateDelayed(duration);
+            } else {
+                tacticNotice = null;
+            }
         }
         List<Integer> legal = playable && !editing ? position.destinations(selected) : java.util.Collections.emptyList();
         for (int at = 0; at < Xiangqi.CELLS; at++) {

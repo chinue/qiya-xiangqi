@@ -567,7 +567,7 @@ public final class MainActivity extends Activity {
         boolean compact = hasBattleReview();
         battleScreenVisible = compact;
         LinearLayout bar = row();
-        addSpacedControl(bar, gameIcon(compact, R.drawable.ic_back, "返回", this::returnHome));
+        bar.addView(gameIcon(compact, R.drawable.ic_back, "返回", this::returnHome));
         String name = shortGame != null ? "测评短局" : assessment != null ?
                 "测评 " + (practiceIndex + 1) + "/" + assessment.size() :
                 lesson == null ? (playingComputer ? "人机对战" : "双人对战") : lesson.title;
@@ -591,9 +591,7 @@ public final class MainActivity extends Activity {
             title = text(name, 22, GREEN, true);
             title.setPadding(dp(10), 0, dp(6), 0);
         }
-        LinearLayout.LayoutParams titleCell = new LinearLayout.LayoutParams(0, dp(compact ? 40 : 48), 1);
-        if (compact) addSpacedControl(bar, title, titleCell);
-        else bar.addView(title, titleCell);
+        bar.addView(title, new LinearLayout.LayoutParams(0, dp(compact ? 40 : 48), 1));
         if (compact && (playingComputer || machineMatch)) {
             Button level = new Button(this);
             level.setText(levelTitle());
@@ -604,28 +602,34 @@ public final class MainActivity extends Activity {
             styleButton(level, MINT, this::selectComputerLevel);
             level.setMinHeight(0);
             level.setMinimumHeight(0);
-            addSpacedControl(bar, level, new LinearLayout.LayoutParams(-2, dp(38)));
+            bar.addView(level, new LinearLayout.LayoutParams(-2, dp(38)));
         }
         if (lesson != null) {
-            addSpacedControl(bar, iconButton(R.drawable.ic_listen, "听题目", () -> say(instruction().speech)));
+            bar.addView(iconButton(R.drawable.ic_listen, "听题目", () -> say(instruction().speech)));
             if (activeDrill != null) {
                 MovementDrill drill = activeDrill;
-                addSpacedControl(bar, iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGuidedDrill(drill)));
+                bar.addView(iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGuidedDrill(drill)));
             } else if (activeGroup != null) {
                 PracticeGroup group = activeGroup;
-                addSpacedControl(bar, iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGroupLesson(group)));
+                bar.addView(iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGroupLesson(group)));
             }
         } else if (shortGame == null) {
-            addSpacedControl(bar, gameIcon(compact, R.drawable.ic_edit, "编辑", () -> {
+            bar.addView(gameIcon(compact, R.drawable.ic_edit, "编辑", () -> {
                 cancelComputerTurn();
                 clearBattleHint();
                 new EditorPage(this::buildGameScreen, new PositionEditor(inputPosition()), !playerRed).show();
             }));
-            addSpacedControl(bar, gameIcon(compact, R.drawable.ic_history, "历史", () -> {
+            bar.addView(gameIcon(compact, R.drawable.ic_history, "历史", () -> {
                 cancelComputerTurn();
                 clearBattleHint();
                 showHistory(this::buildGameScreen);
             }));
+        }
+        for (int i = 1; i < bar.getChildCount(); i++) {
+            View control = bar.getChildAt(i);
+            if (control == title && !compact) continue;
+            LinearLayout.LayoutParams cell = (LinearLayout.LayoutParams) control.getLayoutParams();
+            cell.setMarginStart(dp(compact ? 8 : 4));
         }
         add(body, bar, 8);
         if (!compact) {
