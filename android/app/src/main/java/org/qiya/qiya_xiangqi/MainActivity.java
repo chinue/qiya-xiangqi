@@ -62,6 +62,8 @@ public final class MainActivity extends Activity {
     private static final int MOVE_RED = 0xffa7372a;
     private static final int MOVE_BLACK = 0xff000000;
     private static final int ACCENT_BLUE = 0xff225bb5;
+    private static final String SPEECH_RATE_KEY = "voice-rate";
+    private static final float[] SPEECH_RATES = {0.5f, 0.8f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f};
 
     private SystemVoice voice;
     private boolean muted;
@@ -107,7 +109,7 @@ public final class MainActivity extends Activity {
     private boolean playerRed = true;
     private int computerLevel = ComputerPlayer.DEFAULT;
     private int machineLevel = ComputerPlayer.HIGHEST;
-    private SharedPreferences battleSettings;
+    private SharedPreferences settings;
     private TextView battleTitle;
     private long lastComputerSearchNanos = -1;
     private boolean restartPending;
@@ -144,11 +146,12 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
         }
-        voice = new SystemVoice(this, () -> {
+        // Keep the original preference file so saved battle choices survive upgrades.
+        settings = getSharedPreferences("battle-settings", MODE_PRIVATE);
+        voice = new SystemVoice(this, savedSpeechRate(), () -> {
             voiceUnavailable = true;
             updateVoiceNotice();
         });
-        battleSettings = getSharedPreferences("battle-settings", MODE_PRIVATE);
         progress = new CourseProgress(getSharedPreferences("beginner-course", MODE_PRIVATE));
         savedPositions = new SavedPositions(getSharedPreferences("saved-positions", MODE_PRIVATE));
         if (Build.VERSION.SDK_INT >= 33) sessionBack = () -> {
@@ -304,6 +307,7 @@ public final class MainActivity extends Activity {
             showHome();
         });
         bar.addView(sound);
+        addSpacedControl(bar, iconButton(R.drawable.ic_settings, "设置", this::showSettings));
         add(body, bar, 6);
 
         TextView banner = text("学本领", 24, 0xffffffff, true);
@@ -373,6 +377,81 @@ public final class MainActivity extends Activity {
         updateVoiceNotice();
     }
 
+    private void showSettings() {
+        LinearLayout body = screen();
+        addHeader(body, "设置", this::showHome);
+        add(body, labeledButton(R.drawable.ic_computer, "默认棋力", MINT, GREEN, this::showBattleDefaults), 5);
+        add(body, labeledButton(R.drawable.ic_listen, "语音倍速  ·  " + speechRateLabel(savedSpeechRate()),
+                MINT, GREEN, this::showSpeechSettings), 5);
+        add(body, labeledButton(R.drawable.ic_learn, "练习题量", MINT, GREEN,
+                () -> askParent(this::showPracticeSettings)), 5);
+    }
+
+    private void showBattleDefaults() {
+        LinearLayout body = screen();
+        addHeader(body, "默认棋力", this::showSettings);
+        add(body, labeledButton(R.drawable.ic_computer,
+                "人机默认  ·  " + ComputerPlayer.label(defaultBattleLevel(false)), MINT, GREEN,
+                () -> showDefaultGradePicker(false)), 5);
+        add(body, labeledButton(R.drawable.ic_computer,
+                "双机默认  ·  " + ComputerPlayer.label(defaultBattleLevel(true)), MINT, GREEN,
+                () -> showDefaultGradePicker(true)), 5);
+    }
+
+    private void showDefaultGradePicker(boolean dualMachine) {
+        LinearLayout body = showGradePicker(dualMachine ? "双机默认棋力" : "人机默认棋力",
+                defaultBattleLevel(dualMachine), this::showBattleDefaults, level -> {
+                    settings.edit().putInt(defaultLevelKey(dualMachine), level).apply();
+                    showDefaultGradePicker(dualMachine);
+                });
+        if (settings.contains(battleLevelKey(dualMachine))) {
+            String current = ComputerPlayer.label(savedBattleLevel(dualMachine));
+            add(body, text("对弈沿用上次选择：" + current, 15, GREEN, false), 12);
+            add(body, labeledButton(R.drawable.ic_reset, "对弈使用默认棋力", MINT, GREEN, () -> {
+                settings.edit().remove(battleLevelKey(dualMachine)).apply();
+                showDefaultGradePicker(dualMachine);
+            }), 5);
+        }
+    }
+
+    private float savedSpeechRate() {
+        return settings.getFloat(SPEECH_RATE_KEY, SystemVoice.DEFAULT_RATE);
+    }
+
+    private String speechRateLabel(float rate) {
+        return String.format(Locale.ROOT, "%.1f 倍", rate);
+    }
+
+    private void showSpeechSettings() {
+        LinearLayout body = screen();
+        addHeader(body, "语音倍速", this::showSettings);
+        float current = savedSpeechRate();
+        for (float rate : SPEECH_RATES) {
+            boolean selected = rate == current;
+            Button option = labeledButton(R.drawable.ic_listen, speechRateLabel(rate),
+                    selected ? MINT : 0xffffffff, GREEN, () -> {
+                        settings.edit().putFloat(SPEECH_RATE_KEY, rate).apply();
+                        voice.setSpeechRate(rate);
+                        showSpeechSettings();
+                        say("语音播放速度已调整。");
+                    });
+            option.setSelected(selected);
+            add(body, option, 5);
+        }
+    }
+
+    private void showPracticeSettings() {
+        LinearLayout body = screen();
+        addHeader(body, "练习题量", this::showSettings);
+        add(body, labeledButton(R.drawable.ic_learn, BeginnerCourse.Topic.MOVES.title, MINT, GREEN,
+                () -> showDrillSettings(this::showPracticeSettings)), 5);
+        for (BeginnerCourse.Topic topic : BeginnerCourse.Topic.values()) {
+            if (topic == BeginnerCourse.Topic.MOVES) continue;
+            add(body, labeledButton(R.drawable.ic_learn, topic.title, MINT, GREEN,
+                    () -> showGroupSettings(topic, this::showPracticeSettings)), 5);
+        }
+    }
+
     private void startBattle(boolean computer, boolean dualMachine, String fen, String name) {
         activeDrill = null;
         activeGroup = null;
@@ -427,7 +506,7 @@ public final class MainActivity extends Activity {
                     () -> generateGroupLesson(group)), 5);
         }
         add(body, labeledButton(R.drawable.ic_settings, "家长设置", MINT, GREEN,
-                () -> askParent(() -> showGroupSettings(topic))), 12);
+                () -> askParent(() -> showGroupSettings(topic, () -> showPracticeGroups(topic)))), 12);
     }
 
     private Drawable groupIcon(PracticeGroup group) {
@@ -484,7 +563,7 @@ public final class MainActivity extends Activity {
                     () -> openMovementDrill(drill)), 5);
         }
         add(body, labeledButton(R.drawable.ic_settings, "家长设置", MINT, GREEN,
-                () -> askParent(this::showDrillSettings)), 12);
+                () -> askParent(() -> showDrillSettings(this::showMovementList))), 12);
     }
 
     private void askParent(Runnable verified) {
@@ -504,23 +583,23 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void showDrillSettings() {
+    private void showDrillSettings(Runnable back) {
         LinearLayout body = screen();
-        addHeader(body, "设置练习题量", this::showMovementList);
+        addHeader(body, "设置走法题量", back);
         for (MovementDrill drill : MovementDrill.values()) {
             add(body, labeledButton(pieceIcon(drill.piece), drill.title + "  " + progress.drillTarget(drill) + " 题",
                     0xffffffff, GREEN, () -> editPracticeTarget(drill.title, progress.drillTarget(drill),
-                            target -> progress.setDrillTarget(drill, target), this::showDrillSettings)), 5);
+                            target -> progress.setDrillTarget(drill, target), () -> showDrillSettings(back))), 5);
         }
     }
 
-    private void showGroupSettings(BeginnerCourse.Topic topic) {
+    private void showGroupSettings(BeginnerCourse.Topic topic, Runnable back) {
         LinearLayout body = screen();
-        addHeader(body, "设置练习题量", () -> showPracticeGroups(topic));
+        addHeader(body, topic.title + "题量", back);
         for (PracticeGroup group : PracticeGroup.of(course, topic)) {
             add(body, labeledButton(groupIcon(group), group.title + "  " + progress.groupTarget(group) + " 题",
                     0xffffffff, GREEN, () -> editPracticeTarget(group.title, progress.groupTarget(group),
-                            target -> progress.setGroupTarget(group, target), () -> showGroupSettings(topic))), 5);
+                            target -> progress.setGroupTarget(group, target), () -> showGroupSettings(topic, back))), 5);
         }
     }
 
@@ -1430,9 +1509,17 @@ public final class MainActivity extends Activity {
         return dualMachine ? "machine-grade" : "human-grade";
     }
 
-    private int savedBattleLevel(boolean dualMachine) {
-        return battleSettings.getInt(battleLevelKey(dualMachine),
+    private String defaultLevelKey(boolean dualMachine) {
+        return "default-" + battleLevelKey(dualMachine);
+    }
+
+    private int defaultBattleLevel(boolean dualMachine) {
+        return settings.getInt(defaultLevelKey(dualMachine),
                 dualMachine ? ComputerPlayer.HIGHEST : ComputerPlayer.DEFAULT);
+    }
+
+    private int savedBattleLevel(boolean dualMachine) {
+        return settings.getInt(battleLevelKey(dualMachine), defaultBattleLevel(dualMachine));
     }
 
     private int activeBattleLevel() { return machineMatch ? machineLevel : computerLevel; }
@@ -1465,11 +1552,19 @@ public final class MainActivity extends Activity {
     private void selectComputerLevel() {
         cancelComputerTurn();
         clearBattleHint();
-        LinearLayout body = screen();
+        showGradePicker("机器棋力", activeBattleLevel(), this::buildGameScreen, level -> {
+            if (machineMatch) machineLevel = level;
+            else computerLevel = level;
+            settings.edit().putInt(battleLevelKey(machineMatch), level).apply();
+            buildGameScreen();
+        });
         levelPickerVisible = true;
-        addHeader(body, "机器棋力", this::buildGameScreen);
+    }
+
+    private LinearLayout showGradePicker(String title, int currentLevel, Runnable back, IntConsumer select) {
+        LinearLayout body = screen();
+        addHeader(body, title, back);
         String[] labels = ComputerPlayer.labels();
-        int currentLevel = activeBattleLevel();
         LinearLayout grades = null;
         for (int index = 0; index < labels.length; index++) {
             if (index % 3 == 0) {
@@ -1482,16 +1577,12 @@ public final class MainActivity extends Activity {
             button.setTextColor(GREEN);
             button.setAllCaps(false);
             button.setSelected(level == currentLevel);
-            styleButton(button, level == currentLevel ? MINT : 0xffffffff, () -> {
-                if (machineMatch) machineLevel = level;
-                else computerLevel = level;
-                battleSettings.edit().putInt(battleLevelKey(machineMatch), level).apply();
-                buildGameScreen();
-            });
+            styleButton(button, level == currentLevel ? MINT : 0xffffffff, () -> select.accept(level));
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
             cell.setMargins(dp(2), 0, dp(2), 0);
             grades.addView(button, cell);
         }
+        return body;
     }
 
     private void showEditor(Runnable back) {

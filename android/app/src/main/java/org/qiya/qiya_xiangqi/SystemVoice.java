@@ -14,6 +14,7 @@ import java.util.Deque;
 import java.util.Set;
 
 final class SystemVoice {
+    static final float DEFAULT_RATE = 0.8f;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable unavailable;
     private TextToSpeech engine;
@@ -22,10 +23,12 @@ final class SystemVoice {
     private boolean pendingMove;
     private boolean lastWasMove;
     private boolean initialized;
+    private float speechRate;
     private int nextId;
 
-    SystemVoice(Context context, Runnable unavailable) {
+    SystemVoice(Context context, float speechRate, Runnable unavailable) {
         this.unavailable = unavailable;
+        this.speechRate = speechRate;
         engine = new TextToSpeech(context.getApplicationContext(),
                 status -> handler.post(() -> configure(status)));
     }
@@ -50,7 +53,7 @@ final class SystemVoice {
             voice = null;
             unavailable.run();
         } else {
-            engine.setSpeechRate(0.8f);
+            engine.setSpeechRate(speechRate);
             engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String id) {
                     Log.i("QiyaTts", "Playback started id=" + id);
@@ -64,12 +67,17 @@ final class SystemVoice {
                     });
                 }
             });
-            Log.i("QiyaTts", "engine=" + engine.getDefaultEngine() + " voice=" + voice.getName() + " rate=0.8");
+            Log.i("QiyaTts", "engine=" + engine.getDefaultEngine() + " voice=" + voice.getName() + " rate=" + speechRate);
         }
         if (voice != null) {
             for (String queued : pending) play(queued, pendingMove);
         }
         pending.clear();
+    }
+
+    void setSpeechRate(float rate) {
+        speechRate = rate;
+        if (initialized && engine != null && voice != null) engine.setSpeechRate(rate);
     }
 
     void speak(String text) { play(text, false); }
