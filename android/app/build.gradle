@@ -10,8 +10,8 @@ android {
         applicationId 'org.qiya.qiya_xiangqi'
         minSdk 24
         targetSdk 36
-        versionCode 3
-        versionName '0.1.1'
+        versionCode 30
+        versionName '0.5.7'
     }
 
     compileOptions {
@@ -35,4 +35,20 @@ android {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+}
+
+androidComponents {
+    onVariants(selector().withBuildType('release')) { variant ->
+        def releaseApks = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE)
+        def versionName = variant.outputs.first().versionName
+        def exportRelease = tasks.register('exportReleaseApk', Copy) {
+            from(releaseApks)
+            include('*.apk')
+            into(rootProject.layout.projectDirectory.dir('../bin'))
+            rename { "qiya-xiangqi-v${versionName.get()}.apk".toString() }
+        }
+        tasks.matching { it.name == 'assembleRelease' }.configureEach {
+            finalizedBy(exportRelease)
+        }
+    }
 }

@@ -1,0 +1,364 @@
+package org.qiya.qiya_xiangqi;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.function.BooleanSupplier;
+
+final class ComputerPlayer {
+    private static final int MATE = 100000;
+    private static final int INFINITY = MATE + 100;
+    private static final int TABLE_SIZE = 1 << 15;
+    private static final int EXACT = 0, LOWER = 1, UPPER = 2;
+    private static final String[] LABELS = {"初级·低", "初级·中", "初级·高",
+            "中级·低", "中级·中", "中级·高", "高级·低", "高级·中", "高级·高"};
+    private static final int[] DEPTHS = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    private static final int[] TACTICAL_DEPTHS = {2, 3, 4, 5, 6, 6, 6, 6, 6};
+    private static final int[] NOISE = {120, 70, 42, 25, 12, 6, 2, 0, 0};
+    private static final int[] NODES = {1000, 2600, 6000, 11000, 19000, 33000, 58000, 112000, 260000};
+    private static final int[] MILLIS = {50, 90, 150, 240, 360, 550, 850, 1400, 2400};
+    static final int DEFAULT = 1;
+    static final int HIGHEST = LABELS.length - 1;
+    private final Random random = new Random();
+
+    static String label(int level) { return LABELS[level]; }
+    static String[] labels() { return LABELS.clone(); }
+    static int timeBudgetMillis(int level) { return MILLIS[level]; }
+
+    int[] choose(Xiangqi.Position position, int level) {
+        return choose(position, level, () -> false);
+    }
+
+    int[] choose(Xiangqi.Position position, int level, BooleanSupplier cancelled) {
+        return choose(new Xiangqi.Position[]{position}, level, cancelled);
+    }
+
+    int[] choose(Xiangqi.Position[] timeline, int level, BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean()) return null;
+        long deadline = System.nanoTime() + timeBudgetMillis(level) * 1_000_000L;
+        return new Search(level, deadline, cancelled, timeline).run(timeline[timeline.length - 1]);
+    }
+
+    private static final class Move {
+        final int from, to, id;
+        final int order;
+        Xiangqi.Position rootPosition;
+        int bonus;
+
+        Move(int from, int to, int order) {
+            this.from = from;
+            this.to = to;
+            this.order = order;
+            id = from * Xiangqi.CELLS + to;
+        }
+    }
+
+    private static final class Entry {
+        final long key, context;
+        final int depth, value, bound, move;
+
+        Entry(long key, long context, int depth, int value, int bound, int move) {
+            this.key = key;
+            this.context = context;
+            this.depth = depth;
+            this.value = value;
+            this.bound = bound;
+            this.move = move;
+        }
+    }
+
+    private static final class SearchExpired extends RuntimeException {
+        static final SearchExpired INSTANCE = new SearchExpired();
+        private SearchExpired() { super(null, null, false, false); }
+    }
+
+    private final class Search {
+        final int level;
+        final long deadline;
+        final BooleanSupplier cancelled;
+        final Entry[] table = new Entry[TABLE_SIZE];
+        final Xiangqi.Position[] path = new Xiangqi.Position[32];
+        final long[] contexts = new long[32];
+        final Xiangqi.Position[] timeline;
+        final Map<Long, Integer> priorOccurrences = new HashMap<>();
+        final int[] killers = new int[32];
+        final int[][] history = new int[2][Xiangqi.CELLS * Xiangqi.CELLS];
+        int remaining;
+
+        Search(int level, long deadline, BooleanSupplier cancelled, Xiangqi.Position[] timeline) {
+            this.level = level;
+            this.deadline = deadline;
+            this.cancelled = cancelled;
+            this.timeline = timeline;
+            for (int at = 0; at < timeline.length - 1; at++) {
+                priorOccurrences.merge(timeline[at].searchKey, 1, Integer::sum);
+            }
+            remaining = NODES[level];
+            java.util.Arrays.fill(killers, -1);
+        }
+
+        int[] run(Xiangqi.Position position) {
+            List<Move> legal = candidates(position, false, -1, 0);
+            legal.removeIf(move -> {
+                move.rootPosition = position.playCandidate(move.from, move.to);
+                return move.rootPosition == null || Repetition.forbidden(timeline, move.rootPosition) != null;
+            });
+            if (legal.isEmpty()) return null;
+            if (legal.size() == 1) return new int[]{legal.get(0).from, legal.get(0).to};
+            for (Move move : legal) move.bonus = random.nextInt(NOISE[level] + 1);
+            path[0] = position;
+            Move best = legal.get(0);
+            try {
+                for (int depth = 1; depth <= DEPTHS[level]; depth++) {
+                    Move leading = best;
+                    int top = -INFINITY;
+                    for (Move candidate : legal) {
+                        int upper = Math.min(INFINITY, candidate.bonus - top);
+                        int score = -search(candidate.rootPosition, depth - 1, -INFINITY, upper, 1);
+                        if (Math.abs(score) < MATE - 1000) score += candidate.bonus;
+                        if (score > top) {
+                            top = score;
+                            leading = candidate;
+                        }
+                    }
+                    best = leading;
+                    legal.remove(best);
+                    legal.add(0, best);
+                    if (top >= MATE - depth - 1) break;
+                }
+            } catch (SearchExpired expired) {
+                // Keep the best move from the last completed depth.
+            }
+            return cancelled.getAsBoolean() ? null : new int[]{best.from, best.to};
+        }
+
+        int search(Xiangqi.Position position, int depth, int alpha, int beta, int ply) {
+            if (depth == 0) return quiet(position, alpha, beta, ply, TACTICAL_DEPTHS[level]);
+            visit();
+            long key = position.searchKey;
+            path[ply] = position;
+            Integer repetition = repeatScore(ply);
+            if (repetition != null) return repetition;
+            long context = contexts[ply] = Long.rotateLeft(contexts[ply - 1], 11) ^ path[ply - 1].searchKey;
+            int slot = (int) key & (TABLE_SIZE - 1);
+            Entry entry = table[slot];
+            if (entry != null && entry.key != key) entry = null;
+            if (entry != null && entry.context == context && entry.depth >= depth) {
+                int score = unpackMate(entry.value, ply);
+                if (entry.bound == EXACT || (entry.bound == LOWER && score >= beta) ||
+                        (entry.bound == UPPER && score <= alpha)) return score;
+            }
+            List<Move> ordered = candidates(position, false, entry == null ? -1 : entry.move, ply);
+            int originalAlpha = alpha;
+            int best = -INFINITY;
+            int bestMove = -1;
+            int legalIndex = 0;
+            boolean checked = position.inCheck(position.redTurn);
+            for (Move move : ordered) {
+                Xiangqi.Position next = position.playCandidate(move.from, move.to);
+                if (next == null) continue;
+                boolean quietMove = position.at(move.to) == 0;
+                int score;
+                int index = legalIndex++;
+                if (index == 0) {
+                    score = -search(next, depth - 1, -beta, -alpha, ply + 1);
+                } else {
+                    // Search the likely alternatives first. Recheck quiet late moves that beat alpha.
+                    int reduction = depth >= 3 && index >= 4 && quietMove && !checked &&
+                            killers[ply] != move.id && !next.inCheck(next.redTurn) ? 1 : 0;
+                    score = -search(next, depth - 1 - reduction, -alpha - 1, -alpha, ply + 1);
+                    if (reduction != 0 && score > alpha) {
+                        score = -search(next, depth - 1, -alpha - 1, -alpha, ply + 1);
+                    }
+                    if (score > alpha && score < beta) {
+                        score = -search(next, depth - 1, -beta, -alpha, ply + 1);
+                    }
+                }
+                if (score > best) {
+                    best = score;
+                    bestMove = move.id;
+                }
+                alpha = Math.max(alpha, score);
+                if (alpha >= beta) {
+                    if (quietMove) {
+                        killers[ply] = move.id;
+                        int[] sideHistory = history[position.redTurn ? 0 : 1];
+                        sideHistory[move.id] = Math.min(2000, sideHistory[move.id] + depth * depth * 12);
+                    }
+                    break;
+                }
+            }
+            if (legalIndex == 0) return loss(checked, ply);
+            int bound = best <= originalAlpha ? UPPER : best >= beta ? LOWER : EXACT;
+            if (entry == null || entry.depth <= depth || bound == EXACT) {
+                table[slot] = new Entry(key, context, depth, packMate(best, ply), bound, bestMove);
+            }
+            return best;
+        }
+
+        int quiet(Xiangqi.Position position, int alpha, int beta, int ply, int left) {
+            visit();
+            path[ply] = position;
+            Integer repetition = repeatScore(ply);
+            if (repetition != null) return repetition;
+            boolean checked = position.inCheck(position.redTurn);
+            int estimate = evaluate(position);
+            if (left == 0 || (!checked && estimate >= beta)) {
+                return position.hasLegalMove() ? estimate : loss(checked, ply);
+            }
+            List<Move> tactical = candidates(position, !checked, -1, ply);
+            int best = checked ? -INFINITY : estimate;
+            alpha = Math.max(alpha, best);
+            boolean searched = false;
+            for (Move move : tactical) {
+                Xiangqi.Position next = position.playCandidate(move.from, move.to);
+                if (next == null) continue;
+                searched = true;
+                int score = -quiet(next, -beta, -alpha, ply + 1, left - 1);
+                best = Math.max(best, score);
+                if (best >= beta) break;
+                alpha = Math.max(alpha, best);
+            }
+            if (!searched) return checked || !position.hasLegalMove() ? loss(checked, ply) : estimate;
+            return best;
+        }
+
+        List<Move> candidates(Xiangqi.Position position, boolean capturesOnly, int preferred, int ply) {
+            List<Move> result = new ArrayList<>();
+            int[] sideHistory = history[position.redTurn ? 0 : 1];
+            for (int from = 0; from < Xiangqi.CELLS; from++) {
+                if (!position.canSelect(from)) continue;
+                char moving = position.at(from);
+                for (int to : position.candidateSquares(from)) {
+                    char captured = position.at(to);
+                    if (capturesOnly && captured == 0) continue;
+                    if (!position.followsMovement(from, to)) continue;
+                    int id = from * Xiangqi.CELLS + to;
+                    int order = captured != 0 ? 10000 + 12 * value(captured) - value(moving) :
+                            id == killers[ply] ? 3500 : sideHistory[id] +
+                                    placement(moving, to, false) - placement(moving, from, false);
+                    if (id == preferred) order += 50000;
+                    result.add(new Move(from, to, order));
+                }
+            }
+            result.sort(Comparator.comparingInt((Move move) -> move.order).reversed());
+            return result;
+        }
+
+        void visit() {
+            if (--remaining < 0 || ((level == 0 || (remaining & 127) == 0) &&
+                    (System.nanoTime() - deadline >= 0 || Thread.currentThread().isInterrupted() ||
+                            cancelled.getAsBoolean()))) {
+                throw SearchExpired.INSTANCE;
+            }
+        }
+
+        private Xiangqi.Position timelineAt(int at) {
+            return at < timeline.length ? timeline[at] : path[at - timeline.length + 1];
+        }
+
+        private Integer repeatScore(int ply) {
+            long key = path[ply].searchKey;
+            int previous = priorOccurrences.isEmpty() ? 0 : priorOccurrences.getOrDefault(key, 0);
+            for (int at = ply - 2; at >= 0 && previous < 2; at -= 2) {
+                if (path[at].searchKey == key) previous++;
+            }
+            if (previous < 2) return null;
+            int end = timeline.length - 1 + ply;
+            int start = Repetition.start(this::timelineAt, end, 2);
+            if (start < 0) return null;
+            Repetition.Ruling ruling = Repetition.assess(this::timelineAt, start, end);
+            if (ruling.attack == Repetition.Attack.IDLE) return 0;
+            return ruling.offenderRed == path[ply].redTurn ? -MATE + ply : MATE - ply;
+        }
+
+    }
+
+    private static int loss(boolean checked, int ply) {
+        // Both outcomes win. At the same distance prefer a checkmate to a stalemate.
+        return -MATE + ply + (checked ? 0 : 1);
+    }
+
+    private static int packMate(int score, int ply) {
+        return score > MATE - 1000 ? score + ply : score < -MATE + 1000 ? score - ply : score;
+    }
+
+    private static int unpackMate(int score, int ply) { return packMate(score, -ply); }
+
+    private static int evaluate(Xiangqi.Position position) {
+        int red = 0, black = 0;
+        boolean ending = position.majorPieces <= 5;
+        for (int at = 0; at < Xiangqi.CELLS; at++) {
+            char piece = position.at(at);
+            if (piece == 0) continue;
+            int score = value(piece) + placement(piece, at, ending) + activity(position, at, piece);
+            if (Xiangqi.isRed(piece)) red += score;
+            else black += score;
+        }
+        return (position.redTurn ? red - black : black - red) + 7;
+    }
+
+    private static int activity(Xiangqi.Position position, int at, char piece) {
+        int file = at % Xiangqi.WIDTH;
+        int rank = at / Xiangqi.WIDTH;
+        switch (Character.toLowerCase(piece)) {
+            case 'n':
+                int libre = 0;
+                if (file >= 2 && position.at(at - 1) == 0) libre++;
+                if (file <= 6 && position.at(at + 1) == 0) libre++;
+                if (rank >= 2 && position.at(at - Xiangqi.WIDTH) == 0) libre++;
+                if (rank <= 7 && position.at(at + Xiangqi.WIDTH) == 0) libre++;
+                return 12 * libre - (libre == 0 ? 24 : 0);
+            case 'r': case 'c':
+                int reachable = rayMobility(position, file, rank, 1, 0) +
+                        rayMobility(position, file, rank, -1, 0) +
+                        rayMobility(position, file, rank, 0, 1) +
+                        rayMobility(position, file, rank, 0, -1);
+                return reachable * (Character.toLowerCase(piece) == 'r' ? 5 : 3);
+            default:
+                return 0;
+        }
+    }
+
+    private static int rayMobility(Xiangqi.Position position, int file, int rank, int dx, int dy) {
+        int steps = 0;
+        int x = file + dx;
+        int y = rank + dy;
+        while (x >= 0 && x < Xiangqi.WIDTH && y >= 0 && y < Xiangqi.HEIGHT &&
+                position.at(Xiangqi.cell(x, y)) == 0) {
+            steps++;
+            x += dx;
+            y += dy;
+        }
+        return steps;
+    }
+
+    private static int placement(char piece, int at, boolean ending) {
+        int file = at % Xiangqi.WIDTH;
+        int rank = at / Xiangqi.WIDTH;
+        int advance = Xiangqi.isRed(piece) ? 9 - rank : rank;
+        int center = 4 - Math.abs(file - 4);
+        switch (Character.toLowerCase(piece)) {
+            case 'k': return ending ? center * 4 : (file == 4 ? 12 : 0) - advance * 9;
+            case 'n': return center * 10 + (4 - Math.min(4, Math.abs(advance - 5))) * 12;
+            case 'r': return center * 6 + advance * 4 - (advance == 0 ? 12 : 0);
+            case 'c': return center * 8 + (4 - Math.min(4, Math.abs(advance - 3))) * 5 - (ending ? 15 : 0);
+            case 'p': return advance * 10 + (advance >= 5 ? 30 + center * 8 : 0) - (advance == 9 ? 20 : 0);
+            default: return center * 3;
+        }
+    }
+
+    private static int value(char piece) {
+        switch (Character.toLowerCase(piece)) {
+            case 'r': return 900;
+            case 'n': return 420;
+            case 'c': return 445;
+            case 'a': case 'b': return 210;
+            case 'p': return 100;
+            default: return 0;
+        }
+    }
+}

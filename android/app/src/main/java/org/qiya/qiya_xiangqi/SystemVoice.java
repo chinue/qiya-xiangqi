@@ -8,7 +8,9 @@ import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.util.Log;
 
+import java.util.ArrayDeque;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.Set;
 
 final class SystemVoice {
@@ -16,7 +18,9 @@ final class SystemVoice {
     private final Runnable unavailable;
     private TextToSpeech engine;
     private Voice voice;
-    private String pending;
+    private final Deque<String> pending = new ArrayDeque<>();
+    private boolean pendingMove;
+    private boolean lastWasMove;
     private boolean initialized;
     private int nextId;
 
@@ -62,22 +66,33 @@ final class SystemVoice {
             });
             Log.i("QiyaTts", "engine=" + engine.getDefaultEngine() + " voice=" + voice.getName() + " rate=0.8");
         }
-        String queued = pending;
-        pending = null;
-        if (queued != null) speak(queued);
+        if (voice != null) {
+            for (String queued : pending) play(queued, pendingMove);
+        }
+        pending.clear();
     }
 
-    void speak(String text) {
+    void speak(String text) { play(text, false); }
+
+    void speakMove(String text) { play(text, true); }
+
+    private void play(String text, boolean move) {
         if (!initialized) {
-            pending = text;
-        } else if (voice == null || engine.speak(text, TextToSpeech.QUEUE_FLUSH, null,
-                Integer.toString(++nextId)) != TextToSpeech.SUCCESS) {
-            unavailable.run();
+            if (!move || !pendingMove) pending.clear();
+            pending.addLast(text);
+            pendingMove = move;
+        } else {
+            // A quick computer reply must not replace the player's move announcement.
+            int queue = move && lastWasMove ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH;
+            lastWasMove = move;
+            if (voice == null || engine.speak(text, queue, null, Integer.toString(++nextId))
+                    != TextToSpeech.SUCCESS) unavailable.run();
         }
     }
 
     void stop() {
-        pending = null;
+        pending.clear();
+        pendingMove = lastWasMove = false;
         if (engine != null) engine.stop();
     }
 

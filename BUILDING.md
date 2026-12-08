@@ -8,9 +8,9 @@
 Set-Location android
 .\gradlew.bat :app:testReleaseUnitTest :app:assembleRelease
 Set-Location ..
-adb -s <设备序列号> install -r android/app/build/outputs/apk/release/app-release.apk
+adb -s <设备序列号> install -r bin/qiya-xiangqi-v0.5.7.apk
 ```
 
 Android SDK 可通过 `ANDROID_HOME` 或 `android/local.properties` 中的 `sdk.dir` 指定。
 
-本地试用包使用 Gradle 调试证书，当前构建为 `0.1.1+3`。确认 APK 签名和版本后，可在 `bin/` 保存带版本号的试用包。正式分发需要配置发布证书。
+发布构建会自动导出 `bin/qiya-xiangqi-v<版本号>.apk`，文件名使用 `versionName`。本地试用包使用 Gradle 调试证书，当前构建为 `0.5.7+30`。正式分发需要配置发布证书。

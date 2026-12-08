@@ -101,10 +101,21 @@ public class XiangqiTest {
         }
     }
 
+    @Test public void pieceFacesMatchTraditionalRedAndBlackEngravings() {
+        String pieces = "KABNRCPkabnrcp";
+        String glyphs = "帥仕相馬車炮兵將士象馬車炮卒";
+        for (int index = 0; index < pieces.length(); index++) {
+            assertEquals(String.valueOf(glyphs.charAt(index)), VoiceCopy.piece(pieces.charAt(index)));
+        }
+    }
+
     @Test public void voiceOverridesKeepTheDisplayedCharacters() {
-        assertTrue(VoiceCopy.select('R').display.contains("红车"));
+        assertTrue(VoiceCopy.select('R').display.contains("紅車"));
         assertTrue(VoiceCopy.select('R').speech.contains("红居"));
+        assertTrue(VoiceCopy.select('N').speech.contains("红马"));
+        assertTrue(VoiceCopy.select('c').speech.contains("黑炮"));
+        assertTrue(VoiceCopy.select('k').display.contains("黑將"));
         assertTrue(VoiceCopy.select('k').speech.contains("黑江"));
-        assertTrue(VoiceCopy.CHECK.speech.contains("将军"));
+        assertTrue(VoiceCopy.check(false).speech.contains("将军"));
     }
 }

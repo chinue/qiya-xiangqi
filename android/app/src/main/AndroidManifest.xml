@@ -7,6 +7,7 @@
     <application
         android:label="棋芽"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@drawable/qiya_icon"
         android:theme="@style/QiyaTheme">
         <activity

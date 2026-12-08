@@ -14,14 +14,14 @@ final class VoiceCopy {
 
     static String piece(char piece) {
         switch (piece) {
-            case 'K': return "帅";
-            case 'k': return "将";
+            case 'K': return "帥";
+            case 'k': return "將";
             case 'A': return "仕";
             case 'a': return "士";
             case 'B': return "相";
             case 'b': return "象";
-            case 'N': case 'n': return "马";
-            case 'R': case 'r': return "车";
+            case 'N': case 'n': return "馬";
+            case 'R': case 'r': return "車";
             case 'C': case 'c': return "炮";
             case 'P': return "兵";
             case 'p': return "卒";
@@ -29,26 +29,30 @@ final class VoiceCopy {
         }
     }
 
-    static String namedPiece(char piece) { return side(Xiangqi.isRed(piece)) + piece(piece); }
+    static String namedPiece(char piece) { return (Xiangqi.isRed(piece) ? "紅" : "黑") + piece(piece); }
 
-    private static String spokenPiece(char piece) {
+    static String spokenPieceName(char piece) {
         switch (piece) {
-            case 'r': case 'R': return side(Xiangqi.isRed(piece)) + "居";
-            case 'k': return "黑江";
-            default: return namedPiece(piece);
+            case 'r': case 'R': return "居";
+            case 'k': return "江";
+            case 'K': return "帅";
+            case 'n': case 'N': return "马";
+            default: return piece(piece);
         }
     }
+
+    private static String spokenPiece(char piece) { return side(Xiangqi.isRed(piece)) + spokenPieceName(piece); }
 
     static VoiceCopy select(char piece) {
         String rule;
         switch (Character.toLowerCase(piece)) {
-            case 'k': rule = "九宫里走一格。"; break;
-            case 'a': rule = "九宫里斜走一格。"; break;
-            case 'b': rule = "斜走田字，不过河。"; break;
-            case 'n': rule = "马走日，先看马腿。"; break;
-            case 'r': rule = "沿着直线走。"; break;
-            case 'c': rule = "走直线，隔一子吃。"; break;
-            default: rule = "先往前，过河能横走。"; break;
+            case 'k': rule = "九宫内进、退或平走一格。"; break;
+            case 'a': rule = "只在九宫内沿斜线走一格。"; break;
+            case 'b': rule = "走田字，不过河，注意塞象眼。"; break;
+            case 'n': rule = "馬走日，注意蹩馬腿。"; break;
+            case 'r': rule = "沿纵线进退，沿横线平走。"; break;
+            case 'c': rule = "炮走直线，吃子时隔一个炮架。"; break;
+            default: rule = "过河前只能进，过河后才能平。"; break;
         }
         return new VoiceCopy("这是" + namedPiece(piece) + "，" + rule,
                 "这是" + spokenPiece(piece) + "，" + rule);
@@ -57,35 +61,43 @@ final class VoiceCopy {
     static VoiceCopy illegal(Xiangqi.Error error) {
         switch (error) {
             case UNAVAILABLE: return new VoiceCopy("轮到另一方啦。");
-            case OCCUPIED: return new VoiceCopy("这个点不能落子，换一处试试。");
-            case BLOCKED: return new VoiceCopy("前面被挡住了。");
-            case HORSE_LEG: return new VoiceCopy("马腿被挡住了。");
-            case ELEPHANT_EYE: return new VoiceCopy("象眼被挡住了。");
-            case CANNON_SCREEN: return new VoiceCopy("炮要隔一个棋子才能吃。");
-            case KING_EXPOSED: return new VoiceCopy("先让老将安全。", "先让老江安全。");
+            case OCCUPIED: return new VoiceCopy("这个落点不能走，换一着试试。");
+            case BLOCKED: return new VoiceCopy("这条线路被棋子挡住了。");
+            case HORSE_LEG: return new VoiceCopy("蹩马腿了，马腿被挡住了。");
+            case ELEPHANT_EYE: return new VoiceCopy("塞象眼了，象眼被挡住了。");
+            case CANNON_SCREEN: return new VoiceCopy("炮吃子时必须隔一个炮架。");
+            case KING_EXPOSED: return new VoiceCopy("这步落子后，自己的将帅仍不安全。");
             default: return new VoiceCopy("看看亮点，再试一次。");
         }
     }
 
     static VoiceCopy move(Xiangqi.Position before, int from, int to) {
+        return move(before, from, to, false);
+    }
+
+    static VoiceCopy battleMove(Xiangqi.Position before, int from, int to) {
+        return move(before, from, to, true);
+    }
+
+    private static VoiceCopy move(Xiangqi.Position before, int from, int to, boolean emphasizeCapture) {
         char mover = before.at(from);
         char target = before.at(to);
-        String start = "，从" + spokenLocation(from) + "，";
-        String finish = "走到" + spokenLocation(to) + "。";
-        return new VoiceCopy(namedPiece(mover) + start +
-                (target == 0 ? "" : "吃" + namedPiece(target) + "，") + finish,
-                spokenPiece(mover) + start +
-                (target == 0 ? "" : "吃" + spokenPiece(target) + "，") + finish);
+        boolean red = Xiangqi.isRed(mover);
+        String display = (red ? "紅" : "黑") + MoveNotation.format(before, from, to) +
+                (target == 0 ? "" : "，吃" + namedPiece(target)) + "。";
+        String speech = side(red) + MoveNotation.spoken(before, from, to);
+        if (target != 0) {
+            String capture = "吃" + spokenPiece(target);
+            speech = emphasizeCapture ? capture + "。" + speech : speech + "，" + capture;
+        }
+        return new VoiceCopy(display, speech + "。");
     }
 
-    private static String spokenLocation(int cell) {
-        String[] numbers = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十"};
-        return "第" + numbers[cell % Xiangqi.WIDTH] + "列" + numbers[cell / Xiangqi.WIDTH] + "行";
+    static VoiceCopy check(boolean respondingRed) {
+        return new VoiceCopy("将军，" + side(respondingRed) + "方应将。");
     }
 
-    static final VoiceCopy CONFIRM = new VoiceCopy("确定走这里吗？");
-    static final VoiceCopy RECONSIDER = new VoiceCopy("再想想，看看亮点。");
-    static final VoiceCopy CHECK = new VoiceCopy("将军了，快让老将脱险。", "将军了，快让老江脱险。");
+    static final VoiceCopy REPETITION_DRAW = new VoiceCopy("三次重复局面，判和。");
     static final VoiceCopy START = new VoiceCopy("红方先走。");
     static final VoiceCopy SUCCESS = new VoiceCopy("走对了，学会这一招啦！");
     static final VoiceCopy TRY_AGAIN = new VoiceCopy("这步能走，试试题目里的走法。");

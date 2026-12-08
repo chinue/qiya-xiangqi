@@ -1,9 +1,14 @@
 package org.qiya.qiya_xiangqi;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -12,6 +17,8 @@ import android.view.ViewGroup;
 import java.util.List;
 
 final class ChessBoard extends ViewGroup {
+    static final int PIECE_SURFACE = 0xfffff6dc;
+
     interface Input {
         void tap(int cell);
         void drag(int from, int to);
@@ -19,17 +26,32 @@ final class ChessBoard extends ViewGroup {
 
     private final Input input;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path arrowHead = new Path();
+    private final RectF noticeBounds = new RectF();
     private final int touchSlop;
     private final int maxWidth;
+    private final int preferredGutter;
     private final boolean[] targets = new boolean[Xiangqi.CELLS];
     private Xiangqi.Position position;
     private boolean playable;
+    private boolean editing;
+    private boolean flipped;
     private int selected = -1;
-    private int preview = -1;
     private int lastFrom = -1;
     private int lastTo = -1;
     private int checked = -1;
+    private int guideFrom = -1;
+    private int guideTo = -1;
+    private int adviceFrom = -1;
+    private int adviceTo = -1;
+    private Bitmap checkNotice;
+    private Bitmap mateNotice;
+    private Bitmap tacticNotice;
+    private Bitmap captureNotice;
+    private long captureUntil;
+    private long noticeUntil;
     private int cellSize;
+    private int gutter;
     private int dragFrom = -1;
     private int dragTo = -1;
     private int pointer = -1;
@@ -42,6 +64,7 @@ final class ChessBoard extends ViewGroup {
         this.input = input;
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         maxWidth = (int) (500 * getResources().getDisplayMetrics().density);
+        preferredGutter = Math.round(14 * getResources().getDisplayMetrics().density);
         setWillNotDraw(false);
         for (int at = 0; at < Xiangqi.CELLS; at++) {
             final int cell = at;
@@ -52,48 +75,105 @@ final class ChessBoard extends ViewGroup {
         }
     }
 
-    void show(Xiangqi.Position position, int selected, int preview, int lastFrom, int lastTo,
+    void show(Xiangqi.Position position, int selected, int lastFrom, int lastTo,
             boolean playable) {
+        boolean changedPosition = this.position != position || this.lastFrom != lastFrom || this.lastTo != lastTo;
+        if (editing || lastFrom < 0) captureUntil = 0;
         this.position = position;
         this.selected = selected;
-        this.preview = preview;
         this.lastFrom = lastFrom;
         this.lastTo = lastTo;
         this.playable = playable;
         checked = position.inCheck(position.redTurn) ? position.king(position.redTurn) : -1;
-        List<Integer> legal = playable ? position.destinations(selected) : java.util.Collections.emptyList();
+        if (editing || lastFrom < 0 || checked < 0) {
+            tacticNotice = null;
+        } else if (changedPosition && checked >= 0) {
+            boolean mate = !position.hasLegalMove();
+            captureUntil = 0;
+            tacticNotice = noticeImage(mate);
+            long duration = mate ? 2100 : 1500;
+            noticeUntil = SystemClock.uptimeMillis() + duration;
+            postInvalidateDelayed(duration);
+        }
+        List<Integer> legal = playable && !editing ? position.destinations(selected) : java.util.Collections.emptyList();
         for (int at = 0; at < Xiangqi.CELLS; at++) {
-            char piece = shownPiece(at);
+            char piece = position.at(at);
             targets[at] = legal.contains(at);
             View cell = getChildAt(at);
             String prefix = piece == 0 ? "" : VoiceCopy.namedPiece(piece) + "，";
+            String guide = at == adviceTo ? "，建议落点" : at == adviceFrom ? "，建议棋子" :
+                    at == guideTo ? "，目标" : at == guideFrom ? "，练习棋子" : "";
             cell.setContentDescription(prefix + "第" + (at % Xiangqi.WIDTH + 1) + "列第" +
-                    (at / Xiangqi.WIDTH + 1) + "行");
-            cell.setSelected(at == selected || at == preview);
+                    (at / Xiangqi.WIDTH + 1) + "行" + guide);
+            cell.setSelected(at == selected);
             cell.setEnabled(playable);
         }
         invalidate();
     }
 
-    private char shownPiece(int at) {
-        if (preview >= 0) {
-            if (at == selected) return 0;
-            if (at == preview) return position.at(selected);
+    private Bitmap noticeImage(boolean mate) {
+        if (mate) {
+            if (mateNotice == null) mateNotice = BitmapFactory.decodeResource(getResources(), R.drawable.board_mate);
+            return mateNotice;
         }
-        return position.at(at);
+        if (checkNotice == null) checkNotice = BitmapFactory.decodeResource(getResources(), R.drawable.board_check);
+        return checkNotice;
     }
 
+    void showCapture() {
+        if (tacticNotice != null && tacticNotice == mateNotice) return;
+        if (captureNotice == null) captureNotice = BitmapFactory.decodeResource(getResources(), R.drawable.board_capture);
+        long duration = 650;
+        long now = SystemClock.uptimeMillis();
+        captureUntil = now + duration;
+        if (tacticNotice != null && noticeUntil > now) {
+            noticeUntil += duration;
+            postInvalidateDelayed(noticeUntil - now);
+        }
+        invalidate();
+        postInvalidateDelayed(duration);
+    }
+
+    void clearTacticNotice() {
+        tacticNotice = null;
+        captureUntil = 0;
+    }
+
+    void guide(int from, int to) {
+        guideFrom = from;
+        guideTo = to;
+    }
+
+    void suggest(int from, int to) {
+        adviceFrom = from;
+        adviceTo = to;
+    }
+
+    void setFlipped(boolean flipped) {
+        if (this.flipped != flipped) {
+            this.flipped = flipped;
+            requestLayout();
+        }
+    }
+
+    private int oriented(int cell) { return flipped ? Xiangqi.CELLS - 1 - cell : cell; }
+
+    void enableEditing() { editing = true; }
+
     @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        cellSize = Math.min(maxWidth, MeasureSpec.getSize(widthMeasureSpec)) / Xiangqi.WIDTH;
+        int available = Math.min(maxWidth, MeasureSpec.getSize(widthMeasureSpec));
+        gutter = Math.min(preferredGutter, Math.max(0, (available - Xiangqi.WIDTH) / 2));
+        cellSize = (available - 2 * gutter) / Xiangqi.WIDTH;
         int childSize = MeasureSpec.makeMeasureSpec(cellSize, MeasureSpec.EXACTLY);
         for (int i = 0; i < getChildCount(); i++) getChildAt(i).measure(childSize, childSize);
-        setMeasuredDimension(cellSize * Xiangqi.WIDTH, cellSize * Xiangqi.HEIGHT);
+        setMeasuredDimension(cellSize * Xiangqi.WIDTH + 2 * gutter, cellSize * Xiangqi.HEIGHT + 2 * gutter);
     }
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         for (int i = 0; i < getChildCount(); i++) {
-            int x = (i % Xiangqi.WIDTH) * cellSize;
-            int y = (i / Xiangqi.WIDTH) * cellSize;
+            int display = oriented(i);
+            int x = gutter + (display % Xiangqi.WIDTH) * cellSize;
+            int y = gutter + (display / Xiangqi.WIDTH) * cellSize;
             getChildAt(i).layout(x, y, x + cellSize, y + cellSize);
         }
     }
@@ -102,8 +182,10 @@ final class ChessBoard extends ViewGroup {
         super.onDraw(canvas);
         float radius = cellSize * .4f;
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xfff4d9a7);
+        paint.setColor(0xffebcf9e);
         canvas.drawRoundRect(0, 0, getWidth(), getHeight(), radius, radius, paint);
+        paint.setColor(0xfff4d9a7);
+        canvas.drawRect(gutter, gutter, getWidth() - gutter, getHeight() - gutter, paint);
         paint.setColor(0xff8b643b);
         paint.setStrokeWidth(Math.max(1f, cellSize * .025f));
         for (int rank = 0; rank < Xiangqi.HEIGHT; rank++) line(canvas, 0, rank, 8, rank);
@@ -117,19 +199,73 @@ final class ChessBoard extends ViewGroup {
         line(canvas, 5, 0, 3, 2);
         line(canvas, 3, 7, 5, 9);
         line(canvas, 5, 7, 3, 9);
-        text(canvas, "楚 河", cellSize * 2.5f, cellSize * 5f, .36f);
-        text(canvas, "汉 界", cellSize * 6.5f, cellSize * 5f, .36f);
+        text(canvas, "楚 河", center(2), gutter + cellSize * 5f, .36f);
+        text(canvas, "汉 界", center(6), gutter + cellSize * 5f, .36f);
+        drawCoordinates(canvas);
         if (position == null) return;
         for (int at = 0; at < Xiangqi.CELLS; at++) {
-            drawCell(canvas, at, shownPiece(at), radius);
+            drawCell(canvas, at, position.at(at), radius);
+        }
+        if (lastFrom >= 0 && lastTo >= 0) {
+            int color = position.at(lastTo) != 0 && Xiangqi.isRed(position.at(lastTo))
+                    ? 0x90a7372a : 0x902f5288;
+            drawArrow(canvas, lastFrom, lastTo, color, false);
+        }
+        if (guideFrom >= 0) {
+            paint.setColor(0xff287455);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, cellSize * .055f));
+            canvas.drawCircle(x(guideFrom), y(guideFrom), radius * 1.12f, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+        if (guideTo >= 0) {
+            boolean occupied = position.at(guideTo) != 0;
+            float offset = occupied ? cellSize * .29f : 0;
+            paint.setColor(0xff285c47);
+            drawText(canvas, paint, "★", x(guideTo) + offset, y(guideTo) - offset,
+                    cellSize * (occupied ? .31f : .43f));
+        }
+        if (adviceFrom >= 0 && adviceTo >= 0) drawArrow(canvas, adviceFrom, adviceTo, 0xff176a4d, true);
+        long now = SystemClock.uptimeMillis();
+        boolean capture = now < captureUntil;
+        Bitmap notice = capture ? captureNotice : now < noticeUntil ? tacticNotice : null;
+        if (notice != null) {
+            float width = getWidth() * (capture ? .28f : .56f);
+            float height = width * notice.getHeight() / notice.getWidth();
+            float left = (getWidth() - width) / 2;
+            float top = (getHeight() - height) / 2;
+            noticeBounds.set(left, top, left + width, top + height);
+            paint.setColor(0xffffffff);
+            paint.setFilterBitmap(true);
+            canvas.drawBitmap(notice, null, noticeBounds, paint);
+        }
+    }
+
+    private void drawCoordinates(Canvas canvas) {
+        if (gutter == 0) return;
+        float size = gutter * .76f;
+        float middle = gutter / 2f;
+        for (int displayed = 0; displayed < Xiangqi.WIDTH; displayed++) {
+            int file = flipped ? Xiangqi.WIDTH - 1 - displayed : displayed;
+            paint.setColor(pieceInk(flipped ? 'P' : 'p'));
+            drawText(canvas, paint, MoveNotation.fileLabel(file, flipped), center(displayed), middle, size);
+            paint.setColor(pieceInk(flipped ? 'p' : 'P'));
+            drawText(canvas, paint, MoveNotation.fileLabel(file, !flipped), center(displayed),
+                    getHeight() - middle, size);
+        }
+        paint.setColor(0xff644d32);
+        for (int displayed = 0; displayed < Xiangqi.HEIGHT; displayed++) {
+            String rank = Integer.toString(flipped ? Xiangqi.HEIGHT - displayed : displayed + 1);
+            drawText(canvas, paint, rank, middle, center(displayed), size);
+            drawText(canvas, paint, rank, getWidth() - middle, center(displayed), size);
         }
     }
 
     private void drawCell(Canvas canvas, int at, char piece, float radius) {
-        float x = center(at % Xiangqi.WIDTH);
-        float y = center(at / Xiangqi.WIDTH);
+        float x = x(at);
+        float y = y(at);
         boolean moved = at == lastFrom || at == lastTo;
-        boolean active = at == selected || at == preview || (dragging && (at == dragFrom || at == dragTo));
+        boolean active = at == selected || (dragging && (at == dragFrom || at == dragTo));
         if (piece == 0) {
             if (moved || active || targets[at]) {
                 paint.setColor(targets[at] ? 0xff287455 : 0x66759c72);
@@ -137,34 +273,84 @@ final class ChessBoard extends ViewGroup {
             }
             return;
         }
-        int ink = Xiangqi.isRed(piece) ? 0xffa7372a : 0xff293833;
-        paint.setColor(moved || active ? 0xffffedbd : 0xfffff6dc);
-        canvas.drawCircle(x, y, radius, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, cellSize * (active || at == checked ? .065f : .03f)));
-        paint.setColor(at == checked ? 0xffa7602f : active || targets[at] ? 0xff287455 : ink);
-        canvas.drawCircle(x, y, radius, paint);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(ink);
-        text(canvas, VoiceCopy.piece(piece), x, y, .51f);
+        int outline = at == checked ? 0xffa7602f : active || targets[at] ? 0xff287455 : pieceInk(piece);
+        drawPiece(canvas, paint, piece, x, y, radius,
+                moved || active ? 0xffffedbd : PIECE_SURFACE, outline,
+                Math.max(1f, cellSize * (active || at == checked ? .065f : .03f)));
     }
 
-    private float center(int cell) { return (cell + .5f) * cellSize; }
+    private void drawArrow(Canvas canvas, int from, int to, int color, boolean boxed) {
+        float fromX = x(from), fromY = y(from);
+        float toX = x(to), toY = y(to);
+        float dx = toX - fromX, dy = toY - fromY;
+        float length = (float) Math.hypot(dx, dy);
+        if (length == 0) return;
+        float nx = dx / length, ny = dy / length;
+        float box = cellSize * .45f;
+        float inset = position.at(to) == 0 ? 0 : cellSize * (boxed ? .17f : .30f);
+        float tipX = toX - nx * inset, tipY = toY - ny * inset;
+        float head = cellSize * .24f;
+        float baseX = tipX - nx * head, baseY = tipY - ny * head;
+        float half = head * .55f;
+        float start = boxed ? box / Math.max(Math.abs(nx), Math.abs(ny)) : cellSize * .13f;
+        paint.setColor(color);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(2, cellSize * (boxed ? .064f : .083f)));
+        if (boxed) {
+            canvas.drawRoundRect(fromX - box, fromY - box, fromX + box, fromY + box,
+                    cellSize * .12f, cellSize * .12f, paint);
+        }
+        canvas.drawLine(fromX + nx * start, fromY + ny * start, baseX, baseY, paint);
+        paint.setStyle(Paint.Style.FILL);
+        arrowHead.reset();
+        arrowHead.moveTo(tipX, tipY);
+        arrowHead.lineTo(baseX - ny * half, baseY + nx * half);
+        arrowHead.lineTo(baseX + ny * half, baseY - nx * half);
+        arrowHead.close();
+        canvas.drawPath(arrowHead, paint);
+    }
+
+    static int pieceInk(char piece) {
+        return Xiangqi.isRed(piece) ? 0xffa7372a : 0xff293833;
+    }
+
+    static void drawPiece(Canvas canvas, Paint paint, char piece, float x, float y, float radius,
+            int surface, int outline, float strokeWidth) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(surface);
+        canvas.drawCircle(x, y, radius, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(strokeWidth);
+        paint.setColor(outline);
+        canvas.drawCircle(x, y, radius, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(pieceInk(piece));
+        drawText(canvas, paint, VoiceCopy.piece(piece), x, y, radius * 1.275f);
+    }
+
+    private float center(int cell) { return gutter + (cell + .5f) * cellSize; }
+    private float x(int at) { return center(oriented(at) % Xiangqi.WIDTH); }
+    private float y(int at) { return center(oriented(at) / Xiangqi.WIDTH); }
 
     private void line(Canvas canvas, int x, int y, int toX, int toY) {
         canvas.drawLine(center(x), center(y), center(toX), center(toY), paint);
     }
 
     private void text(Canvas canvas, String label, float x, float y, float proportion) {
+        drawText(canvas, paint, label, x, y, cellSize * proportion);
+    }
+
+    private static void drawText(Canvas canvas, Paint paint, String label, float x, float y, float size) {
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSize(cellSize * proportion);
+        paint.setTextSize(size);
         canvas.drawText(label, x, y - (paint.ascent() + paint.descent()) / 2, paint);
     }
 
-    private int hit(float x, float y) {
-        if (x < 0 || y < 0 || x >= getWidth() || y >= getHeight() || cellSize == 0) return -1;
-        return Xiangqi.cell((int) (x / cellSize), (int) (y / cellSize));
+    int hit(float x, float y) {
+        if (x < gutter || y < gutter || x >= getWidth() - gutter || y >= getHeight() - gutter ||
+                cellSize == 0) return -1;
+        return oriented(Xiangqi.cell((int) ((x - gutter) / cellSize), (int) ((y - gutter) / cellSize)));
     }
 
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
@@ -174,7 +360,7 @@ final class ChessBoard extends ViewGroup {
                 downX = event.getX();
                 downY = event.getY();
                 int source = hit(downX, downY);
-                if (playable && position.canSelect(source)) {
+                if (playable && (editing ? source >= 0 && position.at(source) != 0 : position.canSelect(source))) {
                     pointer = event.getPointerId(0);
                     dragFrom = source;
                     getParent().requestDisallowInterceptTouchEvent(true);

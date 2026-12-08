@@ -1,0 +1,6 @@
+<resources>
+    <style name="QiyaTheme" parent="QiyaThemeBase">
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:navigationBarColor">#FFF9ED</item>
+    </style>
+</resources>

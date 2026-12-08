@@ -1,0 +1,124 @@
+package org.qiya.qiya_xiangqi;
+
+import org.junit.Test;
+
+import java.util.Random;
+
+import static org.junit.Assert.*;
+import static org.qiya.qiya_xiangqi.Xiangqi.cell;
+
+public class RouteAndBattleTest {
+    @Test public void allBudgetsAndObjectivesProduceFreshSolvableBoards() {
+        for (char piece : "NRC".toCharArray()) {
+            for (boolean capture : new boolean[]{false, true}) {
+                for (int limit = 1; limit <= 9; limit++) {
+                    RoutePuzzle first = RoutePuzzle.generate(piece, capture, limit, new Random(1024 + limit));
+                    String description = piece + " capture=" + capture + " budget=" + limit;
+                    assertTrue(description, first.canForce(first.start, first.defender, limit));
+                    assertEquals(description, limit > 1, first.defender >= 0);
+                    assertEquals(description, capture, first.position(first.start, first.defender, true)
+                            .at(first.goal) == 'p');
+                    Xiangqi.Position board = first.position(first.start, first.defender, true);
+                    assertTrue(description, board.hasValidPawns());
+                    for (char kind : "NRCP".toCharArray()) {
+                        int count = 0;
+                        for (int at = 0; at < Xiangqi.CELLS; at++) if (board.at(at) == kind) count++;
+                        assertTrue(description, count <= (kind == 'P' ? 5 : 2));
+                    }
+                    String original = first.position(first.start, first.defender, true).fen();
+                    RoutePuzzle second = RoutePuzzle.generate(piece, capture, limit, new Random(1024 + limit), original);
+                    assertNotEquals(description, original, second.position(second.start, second.defender, true).fen());
+                    assertTrue(description, second.canForce(second.start, second.defender, limit));
+                    if (piece == 'N') assertEquals(description, limit,
+                            second.forcedSteps(second.start, second.defender, limit));
+                }
+            }
+        }
+    }
+
+    @Test public void routeSessionCompletesAnActualCapture() {
+        RoutePuzzle puzzle = RoutePuzzle.generate('C', true, 1, new Random(2026));
+        RoutePuzzle.Session session = puzzle.new Session();
+        assertEquals(RoutePuzzle.Result.SUCCESS, session.step(puzzle.goal));
+        assertEquals('C', session.position.at(puzzle.goal));
+    }
+
+    @Test public void interceptingPawnCanTakeTheTrainingPiece() {
+        char[] setup = new char[Xiangqi.CELLS];
+        setup[cell(4, 9)] = 'K';
+        setup[cell(3, 0)] = 'k';
+        RoutePuzzle puzzle = new RoutePuzzle('N', false, 3, cell(0, 6), cell(1, 8),
+                cell(2, 5), setup);
+        assertTrue(puzzle.canForce(puzzle.start, puzzle.defender, puzzle.limit));
+        RoutePuzzle.Session session = puzzle.new Session();
+        assertEquals(RoutePuzzle.Result.FAILED, session.step(cell(2, 6)));
+        assertEquals('p', session.position.at(cell(2, 6)));
+    }
+
+    @Test public void sceneryCapturedByTheInterceptorDoesNotReturnAfterItLeaves() {
+        RoutePuzzle puzzle = RoutePuzzle.generate('R', false, 3, new Random(0));
+        RoutePuzzle.Session session = puzzle.new Session();
+        assertEquals(78, session.at);
+        assertEquals('N', session.position.at(46));
+        assertEquals(RoutePuzzle.Result.CONTINUE, session.step(76));
+        assertEquals('p', session.position.at(46));
+        assertEquals(RoutePuzzle.Result.CONTINUE, session.step(49));
+        assertEquals(0, session.position.at(46));
+        assertEquals(Xiangqi.Error.OK, session.position.error(49, 46));
+        assertEquals(RoutePuzzle.Result.FAILED, session.step(46));
+        assertEquals('R', session.position.at(46));
+    }
+
+    @Test public void editorStartsWithKingsAndTracksTrayAndTurn() {
+        PositionEditor edit = new PositionEditor();
+        assertEquals("3k5/9/9/9/9/9/9/9/9/4K4 w", edit.position().fen());
+        assertEquals(2, edit.remaining('R'));
+        assertTrue(edit.put('R', cell(1, 9)));
+        assertTrue(edit.put('R', cell(2, 9)));
+        assertFalse(edit.put('R', cell(0, 9)));
+        assertFalse(edit.put('r', cell(4, 9)));
+        assertFalse(edit.put('A', cell(4, 9)));
+        assertFalse(edit.put('B', cell(1, 8)));
+        assertFalse(edit.put('P', cell(1, 6)));
+        assertTrue(edit.move(cell(1, 9), cell(1, 6)));
+        assertTrue(edit.remove(cell(1, 6)));
+        assertEquals(1, edit.remaining('R'));
+        assertFalse(edit.remove(cell(4, 9)));
+        assertTrue(edit.move(cell(3, 0), cell(4, 0)));
+        assertNotNull(edit.warning());
+        assertTrue(edit.put('P', cell(4, 6)));
+        assertNull(edit.warning());
+        edit.redTurn = false;
+        assertFalse(Xiangqi.Position.fromFen(edit.position().fen()).redTurn);
+    }
+
+    @Test public void editorCopiesThePositionAndClearsOnlyTheDraft() {
+        Xiangqi.Position displayed = Xiangqi.Position.fromFen(Xiangqi.INITIAL_FEN)
+                .play(cell(0, 6), cell(0, 5));
+        PositionEditor edit = new PositionEditor(displayed);
+        assertEquals(displayed.fen(), edit.position().fen());
+        assertFalse(edit.redTurn);
+        assertEquals(0, edit.remaining('R'));
+
+        edit.clear();
+
+        assertEquals("3k5/9/9/9/9/9/9/9/9/4K4 w", edit.position().fen());
+        assertEquals(2, edit.remaining('R'));
+        assertEquals(5, edit.remaining('p'));
+        assertEquals('P', displayed.at(cell(0, 5)));
+        assertFalse(displayed.redTurn);
+    }
+
+    @Test public void allNineComputerLevelsChooseLegalMoves() {
+        ComputerPlayer computer = new ComputerPlayer();
+        Xiangqi.Position start = Xiangqi.Position.fromFen(Xiangqi.INITIAL_FEN);
+        Xiangqi.Position black = start.play(cell(0, 6), cell(0, 5));
+        assertEquals(9, ComputerPlayer.labels().length);
+        assertEquals("高级·高", ComputerPlayer.label(ComputerPlayer.HIGHEST));
+        for (int level = 0; level < ComputerPlayer.labels().length; level++) {
+            int[] move = computer.choose(black, level);
+            assertNotNull(ComputerPlayer.label(level), move);
+            assertEquals(Xiangqi.Error.OK, black.error(move[0], move[1]));
+        }
+    }
+}
