@@ -24,7 +24,8 @@ public class SearchPositionTest {
         for (int level = 0; level < legacyBudgets.length; level++) {
             assertEquals(legacyBudgets[level], ComputerPlayer.timeBudgetMillis(ComputerPlayer.fromLegacyLevel(level)));
         }
-        assertEquals(ComputerPlayer.DEFAULT, ComputerPlayer.fromLegacyLevel(1));
+        assertEquals(2, ComputerPlayer.fromLegacyLevel(1));
+        assertEquals(0, ComputerPlayer.DEFAULT);
         assertEquals(ComputerPlayer.HIGHEST, ComputerPlayer.fromLegacyLevel(8));
         assertEquals(ComputerPlayer.DEFAULT, ComputerPlayer.fromLegacyLevel(-1));
     }

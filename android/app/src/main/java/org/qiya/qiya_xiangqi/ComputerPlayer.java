@@ -23,7 +23,7 @@ final class ComputerPlayer {
     private static final int[] MILLIS = {20, 50, 90, 120, 150, 240, 300, 360, 550, 700, 850, 1400, 2400};
     // Map the original nine ratings to the grades with the same search settings.
     private static final int[] LEGACY_LEVELS = {1, 2, 4, 5, 7, 8, 10, 11, 12};
-    static final int DEFAULT = 2;
+    static final int DEFAULT = 0;
     static final int HIGHEST = LABELS.length - 1;
     private final Random random = new Random();
 

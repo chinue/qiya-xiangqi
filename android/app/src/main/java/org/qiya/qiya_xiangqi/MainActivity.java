@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -102,6 +103,8 @@ public final class MainActivity extends Activity {
     private boolean confirmingMachineMatch;
     private boolean playerRed = true;
     private int computerLevel = ComputerPlayer.DEFAULT;
+    private int machineLevel = ComputerPlayer.HIGHEST;
+    private SharedPreferences battleSettings;
     private TextView battleTitle;
     private long lastComputerSearchNanos = -1;
     private boolean restartPending;
@@ -142,6 +145,7 @@ public final class MainActivity extends Activity {
             voiceUnavailable = true;
             updateVoiceNotice();
         });
+        battleSettings = getSharedPreferences("battle-settings", MODE_PRIVATE);
         progress = new CourseProgress(getSharedPreferences("beginner-course", MODE_PRIVATE));
         savedPositions = new SavedPositions(getSharedPreferences("saved-positions", MODE_PRIVATE));
         if (Build.VERSION.SDK_INT >= 33) sessionBack = () -> {
@@ -161,6 +165,7 @@ public final class MainActivity extends Activity {
             state.putBoolean("machine-match", machineMatch);
             state.putBoolean("player-red", playerRed);
             state.putInt("grade-level", computerLevel);
+            state.putInt("machine-grade-level", machineLevel);
             state.putInt("review-ply", reviewPly);
             state.putLong("search-time", lastComputerSearchNanos);
             state.putString("feedback", battleFeedback.display);
@@ -187,7 +192,9 @@ public final class MainActivity extends Activity {
             playingComputer = state.getBoolean("computer");
             machineMatch = state.getBoolean("machine-match");
             playerRed = state.getBoolean("player-red");
-            computerLevel = state.getInt("grade-level", ComputerPlayer.fromLegacyLevel(state.getInt("level", -1)));
+            computerLevel = state.getInt("grade-level", state.containsKey("level") ?
+                    ComputerPlayer.fromLegacyLevel(state.getInt("level")) : savedBattleLevel(false));
+            machineLevel = state.getInt("machine-grade-level", machineMatch ? computerLevel : savedBattleLevel(true));
             resetGame();
             int[] moves = state.getIntArray("moves");
             for (int move : moves) {
@@ -349,7 +356,8 @@ public final class MainActivity extends Activity {
         playingComputer = computer;
         machineMatch = false;
         playerRed = true;
-        computerLevel = name.isEmpty() ? ComputerPlayer.DEFAULT : ComputerPlayer.HIGHEST;
+        computerLevel = savedBattleLevel(false);
+        machineLevel = savedBattleLevel(true);
         battleFen = fen;
         battleName = name;
         openLesson(null);
@@ -424,7 +432,7 @@ public final class MainActivity extends Activity {
         TextView title = text(name, 22, GREEN, true);
         title.setPadding(dp(10), 0, dp(6), 0);
         bar.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1));
-        for (View action : actions) bar.addView(action);
+        for (View action : actions) addSpacedControl(bar, action);
         add(body, bar, 8);
     }
 
@@ -559,7 +567,7 @@ public final class MainActivity extends Activity {
         boolean compact = hasBattleReview();
         battleScreenVisible = compact;
         LinearLayout bar = row();
-        bar.addView(gameIcon(compact, R.drawable.ic_back, "返回", this::returnHome));
+        addSpacedControl(bar, gameIcon(compact, R.drawable.ic_back, "返回", this::returnHome));
         String name = shortGame != null ? "测评短局" : assessment != null ?
                 "测评 " + (practiceIndex + 1) + "/" + assessment.size() :
                 lesson == null ? (playingComputer ? "人机对战" : "双人对战") : lesson.title;
@@ -583,7 +591,9 @@ public final class MainActivity extends Activity {
             title = text(name, 22, GREEN, true);
             title.setPadding(dp(10), 0, dp(6), 0);
         }
-        bar.addView(title, new LinearLayout.LayoutParams(0, dp(compact ? 40 : 48), 1));
+        LinearLayout.LayoutParams titleCell = new LinearLayout.LayoutParams(0, dp(compact ? 40 : 48), 1);
+        if (compact) addSpacedControl(bar, title, titleCell);
+        else bar.addView(title, titleCell);
         if (compact && (playingComputer || machineMatch)) {
             Button level = new Button(this);
             level.setText(levelTitle());
@@ -594,24 +604,24 @@ public final class MainActivity extends Activity {
             styleButton(level, MINT, this::selectComputerLevel);
             level.setMinHeight(0);
             level.setMinimumHeight(0);
-            bar.addView(level, new LinearLayout.LayoutParams(-2, dp(38)));
+            addSpacedControl(bar, level, new LinearLayout.LayoutParams(-2, dp(38)));
         }
         if (lesson != null) {
-            bar.addView(iconButton(R.drawable.ic_listen, "听题目", () -> say(instruction().speech)));
+            addSpacedControl(bar, iconButton(R.drawable.ic_listen, "听题目", () -> say(instruction().speech)));
             if (activeDrill != null) {
                 MovementDrill drill = activeDrill;
-                bar.addView(iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGuidedDrill(drill)));
+                addSpacedControl(bar, iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGuidedDrill(drill)));
             } else if (activeGroup != null) {
                 PracticeGroup group = activeGroup;
-                bar.addView(iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGroupLesson(group)));
+                addSpacedControl(bar, iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGroupLesson(group)));
             }
         } else if (shortGame == null) {
-            bar.addView(gameIcon(compact, R.drawable.ic_edit, "编辑", () -> {
+            addSpacedControl(bar, gameIcon(compact, R.drawable.ic_edit, "编辑", () -> {
                 cancelComputerTurn();
                 clearBattleHint();
                 new EditorPage(this::buildGameScreen, new PositionEditor(inputPosition()), !playerRed).show();
             }));
-            bar.addView(gameIcon(compact, R.drawable.ic_history, "历史", () -> {
+            addSpacedControl(bar, gameIcon(compact, R.drawable.ic_history, "历史", () -> {
                 cancelComputerTurn();
                 clearBattleHint();
                 showHistory(this::buildGameScreen);
@@ -830,7 +840,7 @@ public final class MainActivity extends Activity {
             }));
             if (lesson != null && (practice != null || activeDrill != null || activeGroup != null) &&
                     !completed) {
-                controls.addView(labeledButton(R.drawable.ic_hint, "提示", MINT, GREEN, () -> {
+                addSpacedControl(controls, labeledButton(R.drawable.ic_hint, "提示", MINT, GREEN, () -> {
                     showHint = true;
                     VoiceCopy hint = lesson.goal == Lesson.Goal.ESCAPE_CHECK ?
                             new VoiceCopy("这是一个应将办法，也可以试别的。") :
@@ -1026,7 +1036,7 @@ public final class MainActivity extends Activity {
         }
         findingHint = true;
         int request = ++hintRequest;
-        int level = computerLevel;
+        int level = activeBattleLevel();
         Xiangqi.Position[] timeline = game.searchHistory(displayedPly());
         renderBattleReview();
         puzzleWorker.execute(() -> {
@@ -1235,7 +1245,7 @@ public final class MainActivity extends Activity {
             return;
         }
         int request = ++computerRequest;
-        int level = computerLevel;
+        int level = activeBattleLevel();
         puzzleWorker.execute(() -> {
             long started = SystemClock.elapsedRealtimeNanos();
             int[] move = opponent.choose(timeline, level, () -> request != computerRequest);
@@ -1374,7 +1384,18 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private String levelTitle() { return ComputerPlayer.label(computerLevel); }
+    private String battleLevelKey(boolean dualMachine) {
+        return dualMachine ? "machine-grade" : "human-grade";
+    }
+
+    private int savedBattleLevel(boolean dualMachine) {
+        return battleSettings.getInt(battleLevelKey(dualMachine),
+                dualMachine ? ComputerPlayer.HIGHEST : ComputerPlayer.DEFAULT);
+    }
+
+    private int activeBattleLevel() { return machineMatch ? machineLevel : computerLevel; }
+
+    private String levelTitle() { return ComputerPlayer.label(activeBattleLevel()); }
 
     private void updateBattleTitle() {
         if (battleTitle == null) return;
@@ -1401,6 +1422,7 @@ public final class MainActivity extends Activity {
         LinearLayout body = screen();
         addHeader(body, "机器棋力", this::buildGameScreen);
         String[] labels = ComputerPlayer.labels();
+        int currentLevel = activeBattleLevel();
         LinearLayout grades = null;
         for (int index = 0; index < labels.length; index++) {
             if (index % 3 == 0) {
@@ -1412,9 +1434,11 @@ public final class MainActivity extends Activity {
             button.setText(labels[index]);
             button.setTextColor(GREEN);
             button.setAllCaps(false);
-            button.setSelected(level == computerLevel);
-            styleButton(button, level == computerLevel ? MINT : 0xffffffff, () -> {
-                computerLevel = level;
+            button.setSelected(level == currentLevel);
+            styleButton(button, level == currentLevel ? MINT : 0xffffffff, () -> {
+                if (machineMatch) machineLevel = level;
+                else computerLevel = level;
+                battleSettings.edit().putInt(battleLevelKey(machineMatch), level).apply();
                 buildGameScreen();
             });
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
@@ -1447,9 +1471,9 @@ public final class MainActivity extends Activity {
             open.setEllipsize(TextUtils.TruncateAt.END);
             open.setMinimumWidth(0);
             record.addView(open, new LinearLayout.LayoutParams(0, dp(48), 1));
-            record.addView(historyAction(R.drawable.ic_edit, "重命名 " + entry.name,
+            addSpacedControl(record, historyAction(R.drawable.ic_edit, "重命名 " + entry.name,
                     () -> renameSavedPosition(entry, back)));
-            record.addView(historyAction(R.drawable.ic_delete, "删除 " + entry.name,
+            addSpacedControl(record, historyAction(R.drawable.ic_delete, "删除 " + entry.name,
                     () -> askParent(() -> deleteSavedPosition(entry, back))));
             add(body, record, 5);
         }
@@ -1567,8 +1591,8 @@ public final class MainActivity extends Activity {
                     refresh();
                 }
             });
-            row.addView(remove);
-            row.addView(labeledButton(R.drawable.ic_confirm, "确定", GREEN, 0xffffffff, this::nameAndSave));
+            addSpacedControl(row, remove);
+            addSpacedControl(row, labeledButton(R.drawable.ic_confirm, "确定", GREEN, 0xffffffff, this::nameAndSave));
             add(body, row, 7);
             refresh();
         }
@@ -1655,7 +1679,7 @@ public final class MainActivity extends Activity {
                     FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
                     badge.setMargins(0, 0, dp(5), dp(2));
                     slot.addView(count, badge);
-                    line.addView(slot, new LinearLayout.LayoutParams(0, dp(48), 1));
+                    addSpacedControl(line, slot, new LinearLayout.LayoutParams(0, dp(48), 1));
                 }
                 tray.addView(line);
             }
@@ -1935,6 +1959,16 @@ public final class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER);
         return row;
+    }
+
+    private void addSpacedControl(LinearLayout row, View control) {
+        LinearLayout.LayoutParams cell = (LinearLayout.LayoutParams) control.getLayoutParams();
+        addSpacedControl(row, control, cell == null ? new LinearLayout.LayoutParams(-2, -2) : cell);
+    }
+
+    private void addSpacedControl(LinearLayout row, View control, LinearLayout.LayoutParams cell) {
+        if (row.getChildCount() > 0) cell.setMarginStart(Math.max(cell.getMarginStart(), dp(4)));
+        row.addView(control, cell);
     }
 
     private void add(LinearLayout container, View child, int top) {
