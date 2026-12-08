@@ -45,7 +45,7 @@ androidComponents {
             from(releaseApks)
             include('*.apk')
             into(rootProject.layout.projectDirectory.dir('../bin'))
-            rename { "qiya-xiangqi-v${versionName.get()}.apk".toString() }
+            rename { "qiya-v${versionName.get()}.apk".toString() }
         }
         tasks.matching { it.name == 'assembleRelease' }.configureEach {
             finalizedBy(exportRelease)

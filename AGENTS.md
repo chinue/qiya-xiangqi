@@ -2,7 +2,7 @@
 
 修改产品需求、交互行为、规则策略或里程碑范围时，在同一次变更中更新 `docs/xiangqi_family_app_design.md` 的对应章节及相关验收用例。
 
-Android 发布构建将安装包导出到 `bin/`，统一命名为 `qiya-xiangqi-v<版本号>.apk`，版本号取 `versionName`。 提交相关发布改动时，默认一并提交 `bin/` 中小于 1 MB（1,000,000 字节）的 APK。检查实际文件大小后对符合条件的文件使用 `git add -f`。达到 1 MB 的 APK 继续由忽略规则排除。
+Android 发布构建将安装包导出到 `bin/`，统一命名为 `qiya-v<版本号>.apk`，版本号取 `versionName`。 提交相关发布改动时，默认一并提交 `bin/` 中小于 1 MB（1,000,000 字节）的 APK。检查实际文件大小后对符合条件的文件使用 `git add -f`。达到 1 MB 的 APK 继续由忽略规则排除。
 
 ## 按钮表达
 

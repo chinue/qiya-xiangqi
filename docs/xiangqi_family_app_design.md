@@ -9,7 +9,7 @@
 - 棋盘支持点选、拖动、高亮可走点与被将的棋子。合法落点直接提交。练习反馈、重来与换一局放在棋盘下方，走对后才显示下一局。字幕与系统 TTS 同步，当前语速设为 0.8 倍。
 - 棋面字样为紅方「帥、仕、相、馬、車、炮、兵」，黑方「將、士、象、馬、車、炮、卒」。菜单、课程和无障碍标签提及具体棋子时使用相同字样，TTS 按棋种读音播报。
 - 开源对照结果见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)，实际语音路径和测试见[语音事件表](voice_copy.md)和[测试记录](test_cases.md)。后续修改需求时，同步更新对应章节、里程碑和验收用例。
-- `main` 使用 Java、Android View 和 Canvas，APK 目标小于 1 MB。同一应用标识可覆盖安装用相同证书签名的 Flutter 试用版。此前的 Flutter Android/iOS 实现保存在 `Flutter` 分支。
+- `main` 使用 Java、Android View 和 Canvas，APK 目标小于 1 MB，发布包统一以 `bin/qiya-v<版本号>.apk` 命名。同一应用标识可覆盖安装用相同证书签名的 Flutter 试用版。此前的 Flutter Android/iOS 实现保存在 `Flutter` 分支。
 
 ## 0. 项目定位
 
