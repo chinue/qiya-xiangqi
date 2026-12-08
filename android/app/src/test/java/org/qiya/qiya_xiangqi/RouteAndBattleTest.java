@@ -56,7 +56,11 @@ public class RouteAndBattleTest {
     }
 
     @Test public void sceneryCapturedByTheInterceptorDoesNotReturnAfterItLeaves() {
-        RoutePuzzle puzzle = RoutePuzzle.generate('R', false, 3, new Random(0));
+        Xiangqi.Position initial = Xiangqi.Position.fromFen("5k3/2P4P1/9/9/5PP2/pN3N3/9/9/6R2/4K4 w");
+        char[] scenery = new char[Xiangqi.CELLS];
+        for (int at = 0; at < scenery.length; at++) scenery[at] = initial.at(at);
+        scenery[45] = scenery[78] = 0;
+        RoutePuzzle puzzle = new RoutePuzzle('R', false, 3, 27, 78, 45, scenery);
         RoutePuzzle.Session session = puzzle.new Session();
         assertEquals(78, session.at);
         assertEquals('N', session.position.at(46));
@@ -66,7 +70,30 @@ public class RouteAndBattleTest {
         assertEquals(0, session.position.at(46));
         assertEquals(Xiangqi.Error.OK, session.position.error(49, 46));
         assertEquals(RoutePuzzle.Result.FAILED, session.step(46));
-        assertEquals('R', session.position.at(46));
+        assertEquals('p', session.position.at(46));
+    }
+
+    @Test public void takingAStationaryPieceCanOpenTheShortestRoute() {
+        char[] setup = new char[Xiangqi.CELLS];
+        setup[cell(4, 9)] = 'K';
+        setup[cell(3, 0)] = 'k';
+        setup[cell(0, 5)] = 'n';
+        RoutePuzzle puzzle = new RoutePuzzle('R', false, 2, cell(0, 3), cell(0, 6), -1, setup);
+        assertEquals(2, puzzle.forcedSteps(puzzle.start, puzzle.defender, 2));
+        RoutePuzzle.Session session = puzzle.new Session();
+        assertEquals(RoutePuzzle.Result.CONTINUE, session.step(cell(0, 5)));
+        assertEquals(RoutePuzzle.Result.SUCCESS, session.step(cell(0, 3)));
+    }
+
+    @Test public void theInterceptingPawnCannotMoveIntoAPrematureCheck() {
+        char[] setup = new char[Xiangqi.CELLS];
+        setup[cell(4, 9)] = 'K';
+        setup[cell(3, 0)] = 'k';
+        RoutePuzzle puzzle = new RoutePuzzle('R', false, 3, cell(1, 2), cell(0, 6), cell(4, 7), setup);
+        RoutePuzzle.Session session = puzzle.new Session();
+        assertEquals(RoutePuzzle.Result.CONTINUE, session.step(cell(0, 2)));
+        assertNotEquals(cell(4, 8), session.replyTo);
+        assertFalse(session.position.inCheck(true));
     }
 
     @Test public void editorStartsWithKingsAndTracksTrayAndTurn() {

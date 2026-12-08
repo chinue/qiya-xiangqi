@@ -11,8 +11,11 @@ final class BeginnerCourse {
     static final String LEVEL = "beginner";
 
     enum Topic {
-        MOVES("走法", 'N'), CAPTURES("保子/生根", 'C'), ESCAPES("应將", 'K'), MATES("小杀法", 'R'),
+        MOVES("走法", 'N'), PROTECTION("保子", (char) 0), SAFE_CAPTURES("吃子", (char) 0),
+        CAPTURES("保子/生根", 'C'), ESCAPES("应將", 'K'), MATES("小杀法", 'R'),
         FORKS("捉双", (char) 0), DISCOVERIES("抽將", (char) 0);
+
+        boolean listed() { return this != CAPTURES; }
 
         boolean intermediate() { return this == FORKS || this == DISCOVERIES; }
 

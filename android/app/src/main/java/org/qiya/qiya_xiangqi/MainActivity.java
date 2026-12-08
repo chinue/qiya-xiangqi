@@ -138,7 +138,7 @@ public final class MainActivity extends Activity {
     private RoutePuzzle puzzle;
     private RoutePuzzle.Session route;
     private boolean routeFinished;
-    private MovementDrill activeDrill;
+    private char sequenceChecker = 'R';
     private PracticeGroup activeGroup;
 
     @Override public void onCreate(Bundle state) {
@@ -239,12 +239,14 @@ public final class MainActivity extends Activity {
         return true;
     }
 
-    private LinearLayout screen() {
+    private LinearLayout screen() { return screen(PAPER); }
+
+    private LinearLayout screen(int backgroundColor) {
         battleScreenVisible = false;
         historyVisible = false;
         levelPickerVisible = false;
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(PAPER);
+        root.setBackgroundColor(backgroundColor);
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -345,15 +347,14 @@ public final class MainActivity extends Activity {
     private void showCourse(boolean intermediate) {
         puzzleRequest++;
         route = null;
-        activeDrill = null;
         activeGroup = null;
         LinearLayout body = screen();
         addHeader(body, intermediate ? "中级 · 战术进阶" : "初级 · 走法入门", this::showHome);
         if (!intermediate) {
-            add(body, labeledButton(R.drawable.ic_learn, "走法", MINT, GREEN, this::showMovementList), 4);
+            add(body, labeledButton(R.drawable.ic_learn, "走法", 0xffffffff, GREEN, this::showMovementList), 4);
         }
         for (BeginnerCourse.Topic group : BeginnerCourse.topics(intermediate)) {
-            if (group == BeginnerCourse.Topic.MOVES) continue;
+            if (group == BeginnerCourse.Topic.MOVES || !group.listed()) continue;
             int done = 0;
             int target = 0;
             for (PracticeGroup entry : PracticeGroup.of(course, group)) {
@@ -446,14 +447,13 @@ public final class MainActivity extends Activity {
         add(body, labeledButton(R.drawable.ic_learn, BeginnerCourse.Topic.MOVES.title, MINT, GREEN,
                 this::showDrillSettings), 5);
         for (BeginnerCourse.Topic topic : BeginnerCourse.Topic.values()) {
-            if (topic == BeginnerCourse.Topic.MOVES) continue;
+            if (topic == BeginnerCourse.Topic.MOVES || !topic.listed()) continue;
             add(body, labeledButton(R.drawable.ic_learn, topic.title, MINT, GREEN,
                     () -> showGroupSettings(topic)), 5);
         }
     }
 
     private void startBattle(boolean computer, boolean dualMachine, String fen, String name) {
-        activeDrill = null;
         activeGroup = null;
         practice = null;
         reviewing = false;
@@ -472,7 +472,6 @@ public final class MainActivity extends Activity {
     }
 
     private void showReview(boolean intermediate) {
-        activeDrill = null;
         activeGroup = null;
         reviewing = true;
         intermediateReview = intermediate;
@@ -494,7 +493,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showPracticeGroups(BeginnerCourse.Topic topic) {
-        activeDrill = null;
+        puzzleRequest++;
         activeGroup = null;
         practice = null;
         reviewing = false;
@@ -503,11 +502,15 @@ public final class MainActivity extends Activity {
         for (PracticeGroup group : PracticeGroup.of(course, topic)) {
             String label = group.title + "  " + progress.groupCompleted(group) + "/" + progress.groupTarget(group);
             add(body, labeledButton(groupIcon(group), label, 0xffffffff, GREEN,
-                    () -> generateGroupLesson(group)), 5);
+                    () -> {
+                        if (group.stepwise()) showSequenceOptions(group);
+                        else generateGroupLesson(group);
+                    }), 5);
         }
     }
 
     private Drawable groupIcon(PracticeGroup group) {
+        if (group.templates.isEmpty()) return pieceIcon(group.iconPiece);
         TacticalPattern tactic = group.templates.get(0).tactic;
         if (group.topic == BeginnerCourse.Topic.CAPTURES || (tactic != null && tactic.singlePiece())) {
             return pieceIcon(group.iconPiece);
@@ -523,9 +526,7 @@ public final class MainActivity extends Activity {
             recent.add(originalLesson.fen);
         }
         Set<String> solved = progress.groupExclusions(group);
-        Lesson generated = group.topic == BeginnerCourse.Topic.MATES
-                ? MateExercises.generate(group, solved, recent, random)
-                : LessonVariants.generate(group.templates, solved, recent, random);
+        Lesson generated = LessonVariants.generate(group.templates, solved, recent, random);
         activeGroup = group;
         progress.rememberGroupBoard(group, generated.fen);
         openLesson(generated);
@@ -548,13 +549,12 @@ public final class MainActivity extends Activity {
 
     private void showMovementList() {
         puzzleRequest++;
-        activeDrill = null;
         activeGroup = null;
         route = null;
         lesson = null;
         game = null;
         practice = null;
-        LinearLayout body = screen();
+        LinearLayout body = screen(0xffffffff);
         addHeader(body, "走法", this::showBeginner);
         for (MovementDrill drill : MovementDrill.values()) {
             add(body, labeledButton(pieceIcon(drill.piece), drillLabel(drill), 0xffffffff, GREEN,
@@ -640,18 +640,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openMovementDrill(MovementDrill drill) {
-        if (drill.hasRouteOptions()) {
-            generateRoute(drill, progress.drillCapture(drill), progress.drillSteps(drill));
-        } else {
-            generateGuidedDrill(drill);
-        }
-    }
-
-    private void generateGuidedDrill(MovementDrill drill) {
-        activeDrill = drill;
-        lesson = drill.generateGuided(course, progress.drillExclusions(drill), progress.lastDrillBoard(drill), random);
-        progress.rememberDrillBoard(drill, lesson.fen);
-        openLesson(lesson);
+        generateRoute(drill, progress.drillCapture(drill), Math.min(drill.maxSteps(), progress.drillSteps(drill)));
     }
 
     private void openLesson(Lesson item) {
@@ -713,10 +702,7 @@ public final class MainActivity extends Activity {
         }
         if (lesson != null) {
             bar.addView(iconButton(R.drawable.ic_listen, "听题目", () -> say(instruction().speech)));
-            if (activeDrill != null) {
-                MovementDrill drill = activeDrill;
-                bar.addView(iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGuidedDrill(drill)));
-            } else if (activeGroup != null) {
+            if (activeGroup != null) {
                 PracticeGroup group = activeGroup;
                 bar.addView(iconButton(R.drawable.ic_shuffle, "刷新", () -> generateGroupLesson(group)));
             }
@@ -955,7 +941,7 @@ public final class MainActivity extends Activity {
                 render(lesson == null ? VoiceCopy.START : instruction());
                 queueComputerTurn();
             }));
-            if (lesson != null && (practice != null || activeDrill != null || activeGroup != null) &&
+            if (lesson != null && (practice != null || activeGroup != null) &&
                     !completed) {
                 addSpacedControl(controls, labeledButton(R.drawable.ic_hint, "提示", MINT, GREEN, () -> {
                     showHint = true;
@@ -977,7 +963,7 @@ public final class MainActivity extends Activity {
         boolean guide = lesson != null && !completed;
         boolean showSource = guide && showHint;
         boolean showTarget = guide && (showHint ||
-                ((practice != null || activeDrill != null || activeGroup != null) && lesson.goal == Lesson.Goal.MOVE) ||
+                ((practice != null || activeGroup != null) && lesson.goal == Lesson.Goal.MOVE) ||
                 (assessment != null && lesson.goal == Lesson.Goal.MOVE));
         board.guide(showSource ? lesson.from : -1, showTarget ? lesson.to : -1);
         board.show(position, selected, lastFrom, lastTo, canPlay());
@@ -1286,8 +1272,6 @@ public final class MainActivity extends Activity {
     private void completeLesson() {
         if (assessment != null) {
             answers++;
-        } else if (activeDrill != null) {
-            progress.solveDrill(activeDrill, originalLesson.fen);
         } else if (activeGroup != null) {
             progress.solveGroup(activeGroup, originalLesson.fen);
         } else if (!lesson.id.isEmpty()) {
@@ -1490,8 +1474,7 @@ public final class MainActivity extends Activity {
         assessment = null;
         shortGame = null;
         assessmentMistakes.clear();
-        if (activeDrill != null) showMovementList();
-        else if (activeGroup != null) showPracticeGroups(activeGroup.topic);
+        if (activeGroup != null) showPracticeGroups(activeGroup.topic);
         else if (inPractice) showReview(intermediateReview);
         else if (inCourse) {
             showBeginner();
@@ -1869,6 +1852,147 @@ public final class MainActivity extends Activity {
 
     }
 
+    private void showSequenceOptions(PracticeGroup group) {
+        puzzleRequest++;
+        LinearLayout body = screen();
+        addHeader(body, group.title, () -> showPracticeGroups(group.topic));
+        if (group.topic == BeginnerCourse.Topic.MATES && group.title.equals("白脸將")) {
+            LinearLayout pieces = row();
+            for (char piece : "RNCP".toCharArray()) {
+                Button choice = labeledButton(pieceIcon(piece), VoiceCopy.piece(piece),
+                        sequenceChecker == piece ? MINT : 0xffffffff, GREEN, () -> {
+                            sequenceChecker = piece;
+                            showSequenceOptions(group);
+                        });
+                choice.setSelected(sequenceChecker == piece);
+                choice.setPadding(dp(4), 0, dp(4), 0);
+                addSpacedControl(pieces, choice, new LinearLayout.LayoutParams(0, -2, 1));
+            }
+            add(body, pieces, 5);
+        }
+        for (int step = 1; step <= group.maxSteps(); step++) {
+            int limit = step;
+            add(body, labeledButton(R.drawable.ic_next, "最多" + limit + "步", 0xffffffff, GREEN,
+                    () -> generateSequence(group, limit, sequenceChecker)), 5);
+        }
+    }
+
+    private void generateSequence(PracticeGroup group, int limit, char checker) {
+        activeGroup = group;
+        String previous = progress.lastGroupBoard(group);
+        Set<String> solved = progress.groupExclusions(group);
+        int request = ++puzzleRequest;
+        LinearLayout body = screen();
+        addHeader(body, group.title, () -> showSequenceOptions(group));
+        TextView loading = text("正在准备新棋局…", 17, GREEN, false);
+        add(body, loading, 12);
+        puzzleWorker.execute(() -> {
+            try {
+                PracticeSequence exercise = SequenceExercises.create(group, limit, checker, solved, previous, new Random());
+                runOnUiThread(() -> {
+                    if (request != puzzleRequest || isDestroyed()) return;
+                    progress.rememberGroupBoard(group, exercise.opening.fen());
+                    showSequence(group, exercise, checker);
+                });
+            } catch (IllegalStateException unavailable) {
+                runOnUiThread(() -> {
+                    if (request != puzzleRequest || isDestroyed()) return;
+                    loading.setText("这次没有准备好棋局，请再试一次。");
+                    add(body, labeledButton(R.drawable.ic_shuffle, "换一局", MINT, GREEN,
+                            () -> generateSequence(group, limit, checker)), 8);
+                });
+            }
+        });
+    }
+
+    private void showSequence(PracticeGroup group, PracticeSequence exercise, char checker) {
+        PracticeSequence.Session session = exercise.new Session();
+        selected = session.runner;
+        lastFrom = lastTo = -1;
+        LinearLayout body = screen();
+        addHeader(body, group.title, () -> showSequenceOptions(group),
+                iconButton(R.drawable.ic_listen, "听题目", () -> say(exercise.instruction)),
+                iconButton(R.drawable.ic_shuffle, "刷新", () -> generateSequence(group, exercise.limit, checker)));
+        prompt = text("", 16, GREEN, true);
+        prompt.setBackground(background(MINT, 14));
+        prompt.setPadding(dp(12), dp(9), dp(12), dp(9));
+        add(body, prompt, 8);
+        board = new ChessBoard(this, new ChessBoard.Input() {
+            @Override public void tap(int at) {
+                if (session.finished) return;
+                if (session.runner < 0 && session.position.canSelect(at)) {
+                    selected = at;
+                    renderSequence(exercise, session, VoiceCopy.select(session.position.at(at)), false);
+                } else {
+                    int from = session.runner >= 0 ? session.runner : selected;
+                    if (from >= 0 && from != at) sequenceStep(group, exercise, session, checker, from, at);
+                }
+            }
+            @Override public void drag(int from, int to) { sequenceStep(group, exercise, session, checker, from, to); }
+        });
+        board.emphasizeTrainingStar();
+        add(body, board, 9);
+        caption = text("", 17, GREEN, true);
+        caption.setGravity(Gravity.CENTER);
+        caption.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(body, caption, 8);
+        controls = row();
+        add(body, controls, 5);
+        controls.addView(labeledButton(R.drawable.ic_hint, "提示", MINT, GREEN, () -> {
+            int[] move = session.hint();
+            if (move == null) {
+                renderSequence(exercise, session, new VoiceCopy("可以重来，再找一条路线。"), false);
+                return;
+            }
+            selected = move[0];
+            board.suggest(move[0], move[1]);
+            renderSequence(exercise, session, new VoiceCopy("看看箭头指向的落点。"), false);
+        }));
+        renderSequence(exercise, session, new VoiceCopy(exercise.instruction), false);
+    }
+
+    private void renderSequence(PracticeSequence exercise, PracticeSequence.Session session, VoiceCopy feedback,
+            boolean move) {
+        prompt.setText(getString(R.string.practice_remaining, exercise.instruction, exercise.limit - session.used));
+        caption.setText(feedback.display);
+        board.guide(session.finished ? -1 : session.runner, session.finished ? -1 : exercise.goal);
+        board.show(session.position, session.finished ? -1 : selected, lastFrom, lastTo, !session.finished);
+        say(feedback.speech, move);
+    }
+
+    private void sequenceStep(PracticeGroup group, PracticeSequence exercise, PracticeSequence.Session session,
+            char checker, int from, int to) {
+        if (session.finished) return;
+        if (session.runner >= 0 && session.runner != from) {
+            renderSequence(exercise, session, new VoiceCopy("请移动标记的练习棋子。"), false);
+            return;
+        }
+        Xiangqi.Error error = session.position.error(from, to);
+        if (error != Xiangqi.Error.OK) {
+            renderSequence(exercise, session, VoiceCopy.illegal(error), false);
+            return;
+        }
+        VoiceCopy red = VoiceCopy.move(session.position, from, to);
+        board.suggest(-1, -1);
+        PracticeSequence.Reply answer = session.play(from, to);
+        VoiceCopy black = session.beforeReply == null ? null :
+                VoiceCopy.move(session.beforeReply, session.replyFrom, session.replyTo);
+        lastFrom = black == null ? from : session.replyFrom;
+        lastTo = black == null ? to : session.replyTo;
+        selected = session.runner;
+        boolean success = answer.result == PracticeSequence.Result.SUCCESS;
+        if (success) progress.solveGroup(group, exercise.opening.fen());
+        String speech = success && exercise instanceof MateSequence ? "绝杀。完成了这题。" :
+                red.speech + (black == null ? "" : black.speech) + answer.feedback;
+        VoiceCopy result = new VoiceCopy(answer.feedback, speech);
+        renderSequence(exercise, session, result, true);
+        if (session.finished) {
+            showResultControls(() -> showSequence(group, exercise, checker),
+                    () -> generateSequence(group, exercise.limit, checker),
+                    success ? () -> generateSequence(group, Math.min(group.maxSteps(), exercise.limit + 1), checker) : null);
+        }
+    }
+
     private void showDifficulty(MovementDrill drill, boolean capture) {
         puzzleRequest++;
         LinearLayout body = screen();
@@ -1885,7 +2009,7 @@ public final class MainActivity extends Activity {
         second.leftMargin = dp(6);
         goals.addView(take, second);
         add(body, goals, 7);
-        for (int first = 1; first <= RoutePuzzle.MAX_STEPS; first += 3) {
+        for (int first = 1; first <= drill.maxSteps(); first += 3) {
             LinearLayout choices = row();
             for (int steps = first; steps < first + 3; steps++) {
                 int limit = steps;
@@ -1904,7 +2028,6 @@ public final class MainActivity extends Activity {
     }
 
     private void generateRoute(MovementDrill drill, boolean capture, int limit) {
-        activeDrill = drill;
         progress.rememberRouteOptions(drill, capture, limit);
         String previousFen = progress.lastDrillBoard(drill);
         Set<String> solved = progress.drillExclusions(drill);
@@ -1952,6 +2075,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void drag(int from, int to) { routeStep(drill, from, to); }
         });
+        board.emphasizeTrainingStar();
         add(body, board, 9);
         caption = text("", 17, GREEN, true);
         caption.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1959,6 +2083,11 @@ public final class MainActivity extends Activity {
         add(body, caption, 8);
         controls = row();
         add(body, controls, 5);
+        controls.addView(labeledButton(R.drawable.ic_hint, "提示", MINT, GREEN, () -> {
+            int to = route.hint();
+            if (to >= 0) board.suggest(route.at, to);
+            renderRoute(new VoiceCopy(to >= 0 ? "看箭头指向的落点。" : "这条路线已经走不通，可以重来。"));
+        }));
         String display = puzzle.capture ? "吃掉星星标记的棋子。" : "把棋子走到星星处。";
         if (puzzle.defender >= 0) display += "黑卒会拦截。";
         renderRoute(new VoiceCopy(display));
@@ -1969,8 +2098,8 @@ public final class MainActivity extends Activity {
     }
 
     private void renderRoute(VoiceCopy copy, boolean move) {
-        prompt.setText((puzzle.capture ? "吃指定棋子" : "走到星星处") + " · 还可走 " +
-                (puzzle.limit - route.used) + " 步");
+        prompt.setText(getString(R.string.practice_remaining, puzzle.capture ? "吃指定棋子" : "走到星星处",
+                puzzle.limit - route.used));
         caption.setText(copy.display);
         board.guide(routeFinished ? -1 : route.at,
                 routeFinished && route.at == puzzle.goal ? -1 : puzzle.goal);
@@ -1986,6 +2115,7 @@ public final class MainActivity extends Activity {
             return;
         }
         VoiceCopy move = VoiceCopy.move(route.position, from, to);
+        board.suggest(-1, -1);
         RoutePuzzle.Result result = route.step(to);
         lastFrom = route.replyFrom >= 0 ? route.replyFrom : from;
         lastTo = route.replyTo >= 0 ? route.replyTo : to;
@@ -2004,18 +2134,16 @@ public final class MainActivity extends Activity {
         renderRoute(new VoiceCopy(feedback.display, movesSpoken + feedback.speech), true);
         showResultControls(() -> showRoute(drill),
                 () -> generateRoute(drill, puzzle.capture, puzzle.limit), success ?
-                () -> generateRoute(drill, puzzle.capture, Math.min(RoutePuzzle.MAX_STEPS, puzzle.limit + 1)) :
+                () -> generateRoute(drill, puzzle.capture, Math.min(drill.maxSteps(), puzzle.limit + 1)) :
                 null);
     }
 
     private void showLessonResult(boolean success) {
-        MovementDrill drill = activeDrill;
         PracticeGroup group = activeGroup;
-        Runnable replace = group != null ? () -> generateGroupLesson(group) :
-                drill != null ? () -> generateGuidedDrill(drill) : this::replaceLesson;
+        Runnable replace = group != null ? () -> generateGroupLesson(group) : this::replaceLesson;
         Runnable next = null;
         if (success) {
-            if (group != null || drill != null) next = replace;
+            if (group != null) next = replace;
             else if (practice != null) next = this::continueLesson;
         }
         showResultControls(() -> {

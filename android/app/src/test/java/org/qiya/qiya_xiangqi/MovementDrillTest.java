@@ -9,20 +9,12 @@ import java.util.Set;
 import static org.junit.Assert.*;
 
 public class MovementDrillTest {
-    @Test public void guidedDrillsOfferDistinctSolvableBoardsBeyondTheirDefaultQuota() {
-        BeginnerCourse course = new BeginnerCourse();
+    @Test public void everyPieceHasMultiStepTravelAndCaptureRoutes() {
         for (MovementDrill drill : MovementDrill.values()) {
-            if (drill.hasRouteOptions()) continue;
-            Set<String> solved = new HashSet<>();
-            String previous = "";
-            for (int index = 0; index < CourseProgress.MAX_DRILL_TARGET; index++) {
-                Lesson exercise = drill.generateGuided(course, solved, previous, new Random(42));
-                assertNotEquals(drill.title, previous, exercise.fen);
-                assertTrue(drill.title, solved.add(exercise.fen));
-                Xiangqi.Position position = Xiangqi.Position.fromFen(exercise.fen);
-                assertEquals(drill.piece, position.at(exercise.from));
-                assertTrue(drill.title, exercise.accepts(position, exercise.from, exercise.to));
-                previous = exercise.fen;
+            for (boolean capture : new boolean[]{false, true}) {
+                RoutePuzzle puzzle = RoutePuzzle.generate(drill.piece, capture, 3, new Random(23));
+                assertTrue(drill.title, puzzle.canForce(puzzle.start, puzzle.defender, 3));
+                assertTrue(drill.title, puzzle.forcedSteps(puzzle.start, puzzle.defender, 3) >= 2);
             }
         }
     }

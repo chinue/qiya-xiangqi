@@ -34,7 +34,7 @@ final class CourseProgress {
     }
 
     int groupTarget(PracticeGroup group) {
-        return storage.getInt(group.key + ":target", group.templates.size());
+        return storage.getInt(group.key + ":target", group.defaultTarget);
     }
 
     void setGroupTarget(PracticeGroup group, int target) {

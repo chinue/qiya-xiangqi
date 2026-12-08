@@ -12,7 +12,7 @@ import static org.junit.Assert.*;
 public class BeginnerCourseTest {
     @Test public void allCoursePositionsHaveLegalAndRelevantSolutions() {
         BeginnerCourse course = new BeginnerCourse();
-        int[] counts = {30, 30, 20, 20, 36, 34};
+        int[] counts = {30, 0, 0, 30, 20, 20, 36, 34};
         Set<String> ids = new HashSet<>();
         Set<String> positions = new HashSet<>();
         List<String> failures = new ArrayList<>();
@@ -42,7 +42,8 @@ public class BeginnerCourseTest {
 
     @Test public void tacticalTopicsAreOnlyInTheIntermediateCourse() {
         BeginnerCourse course = new BeginnerCourse();
-        assertEquals(List.of(BeginnerCourse.Topic.MOVES, BeginnerCourse.Topic.CAPTURES,
+        assertEquals(List.of(BeginnerCourse.Topic.MOVES, BeginnerCourse.Topic.PROTECTION,
+                BeginnerCourse.Topic.SAFE_CAPTURES, BeginnerCourse.Topic.CAPTURES,
                 BeginnerCourse.Topic.ESCAPES, BeginnerCourse.Topic.MATES), BeginnerCourse.topics(false));
         assertEquals(List.of(BeginnerCourse.Topic.FORKS, BeginnerCourse.Topic.DISCOVERIES), BeginnerCourse.topics(true));
         Lesson fork = course.group(BeginnerCourse.Topic.FORKS).get(0);

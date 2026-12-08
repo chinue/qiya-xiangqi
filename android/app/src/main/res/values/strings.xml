@@ -1,0 +1,3 @@
+<resources>
+    <string name="practice_remaining">%1$s · 还可走 %2$d 步</string>
+</resources>

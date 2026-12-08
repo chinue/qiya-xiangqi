@@ -28,10 +28,12 @@ final class MateExercises {
                 return false;
             }
             for (int at = 0; at < Xiangqi.CELLS; at++) {
-                if (after.at(at) == 'R' && onlyBetween(after, at, king) == 0 &&
-                        (this == DOUBLE_ROOK ? rookClosesExit(after, at) : generalClosesExit(after, king))) {
-                    return true;
-                }
+                char piece = after.at(at);
+                if (this == DOUBLE_ROOK && piece == 'R' && onlyBetween(after, at, king) == 0 &&
+                        rookClosesExit(after, at)) return true;
+                if (this == FACING_GENERALS && "RNCP".indexOf(piece) >= 0 &&
+                        after.givesCheckFrom(at, true) &&
+                        (generalClosesExit(after, king) || generalGuardsOccupiedExit(after, king))) return true;
             }
             return false;
         }
@@ -182,6 +184,26 @@ final class MateExercises {
             boolean opensGate = Xiangqi.Position.fromBoard(pieces, false).play(blackKing, gate) != null;
             pieces[other] = 0;
             if (opensGate) return true;
+        }
+        return false;
+    }
+
+    private static boolean generalGuardsOccupiedExit(Xiangqi.Position after, int blackKing) {
+        // Some facing-generals mates rely on the general guarding a square currently occupied by the checking piece.
+        int file = after.king(true) % WIDTH;
+        if (Math.abs(file - blackKing % WIDTH) != 1) return false;
+        int gate = cell(file, blackKing / WIDTH);
+        if (!Xiangqi.isRed(after.at(gate)) || onlyBetween(after, gate, after.king(true)) != 0) return false;
+        char[] pieces = copy(after);
+        int king = after.king(true);
+        pieces[king] = 0;
+        for (int other = 3; other <= 5; other++) {
+            int relocated = cell(other, king / WIDTH);
+            if (other == file || pieces[relocated] != 0) continue;
+            pieces[relocated] = 'K';
+            boolean exit = Xiangqi.Position.fromBoard(pieces, false).play(blackKing, gate) != null;
+            pieces[relocated] = 0;
+            if (exit) return true;
         }
         return false;
     }

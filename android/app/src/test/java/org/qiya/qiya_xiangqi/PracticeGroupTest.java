@@ -25,7 +25,8 @@ public class PracticeGroupTest {
     @Test public void eachGroupGeneratesFreshSolvableLayoutsUpToTheParentQuotaLimit() {
         BeginnerCourse course = new BeginnerCourse();
         for (BeginnerCourse.Topic topic : BeginnerCourse.Topic.values()) {
-            if (topic == BeginnerCourse.Topic.MOVES) continue;
+            if (topic == BeginnerCourse.Topic.MOVES || topic == BeginnerCourse.Topic.PROTECTION ||
+                    topic == BeginnerCourse.Topic.SAFE_CAPTURES) continue;
             for (PracticeGroup group : PracticeGroup.of(course, topic)) {
                 Set<String> solved = new HashSet<>();
                 Set<String> recent = new HashSet<>();

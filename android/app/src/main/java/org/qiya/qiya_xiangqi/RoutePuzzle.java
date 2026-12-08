@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
-/** A one-piece route exercise. The computer is allowed to move its marked intercepting pawn. */
+/** A one-piece route exercise with a moving pawn and stationary capture threats. */
 final class RoutePuzzle {
     static final int MAX_STEPS = 9;
     private static final int NONE = -1;
@@ -34,9 +34,11 @@ final class RoutePuzzle {
 
     private static final class Turn {
         final int destination;
+        final int removed;
         final int[] replies;
-        Turn(int destination, int[] replies) {
+        Turn(int destination, int removed, int[] replies) {
             this.destination = destination;
+            this.removed = removed;
             this.replies = replies;
         }
     }
@@ -54,7 +56,7 @@ final class RoutePuzzle {
         int count = 0;
         for (int at = 0; at < scenery.length; at++) {
             char piece = scenery[at];
-            if (Xiangqi.isRed(piece) && piece != 'K') sceneryBits[at] = 1 << count++;
+            if (piece != 0 && piece != 'K' && piece != 'k') sceneryBits[at] = 1 << count++;
         }
     }
 
@@ -87,20 +89,23 @@ final class RoutePuzzle {
         Xiangqi.Position position = position(at, blocker, true, removed);
         List<Turn> turns = new ArrayList<>();
         for (int to : position.destinations(at)) {
-            if (to == goal) {
-                turns.add(new Turn(to, new int[0]));
-                continue;
-            }
+            int nextRemoved = removed | sceneryBits[to];
             Xiangqi.Position after = position.play(at, to);
             int nextBlocker = to == blocker ? NONE : blocker;
-            List<Integer> moves = after.destinations(nextBlocker);
-            if (moves.isEmpty()) {
-                turns.add(new Turn(to, new int[]{after.inCheck(false) ? LOST : nextBlocker}));
-            } else {
-                int[] replies = new int[moves.size()];
-                for (int i = 0; i < replies.length; i++) replies[i] = moves.get(i) == to ? LOST : moves.get(i);
-                turns.add(new Turn(to, replies));
+            if (captureRunner(after, to, nextBlocker) >= 0) {
+                turns.add(new Turn(to, nextRemoved, new int[]{LOST}));
+                continue;
             }
+            if (to == goal) {
+                turns.add(new Turn(to, nextRemoved, new int[0]));
+                continue;
+            }
+            List<Integer> moves = new ArrayList<>();
+            for (int reply : after.destinations(nextBlocker)) {
+                if (nonCheckingMove(after, nextBlocker, reply) != null) moves.add(reply);
+            }
+            if (moves.isEmpty()) moves.add(after.inCheck(false) ? LOST : nextBlocker);
+            turns.add(new Turn(to, nextRemoved, moves.stream().mapToInt(Integer::intValue).toArray()));
         }
         state.choices = turns.toArray(new Turn[0]);
         return state.choices;
@@ -111,25 +116,26 @@ final class RoutePuzzle {
     }
 
     private boolean canForce(int at, int blocker, int left, int removed) {
+        if (blocker == LOST || at < 0) return false;
         if (at == goal) return true;
-        if (left <= 0 || blocker == LOST || at < 0) return false;
+        if (left <= 0) return false;
         State data = state(at, blocker, removed);
         if (data.memo[left] != 0) return data.memo[left] == 1;
         for (Turn turn : turns(at, blocker, removed, data)) {
-            boolean safe = true;
-            for (int reply : turn.replies) {
-                if (!canForce(turn.destination, reply, left - 1, afterReply(removed, blocker, reply))) {
-                    safe = false;
-                    break;
-                }
-            }
-            if (safe) {
+            if (canFollow(turn, blocker, left)) {
                 data.memo[left] = 1;
                 return true;
             }
         }
         data.memo[left] = -1;
         return false;
+    }
+
+    private boolean canFollow(Turn turn, int blocker, int left) {
+        for (int reply : turn.replies) {
+            if (!canForce(turn.destination, reply, left - 1, afterReply(turn.removed, blocker, reply))) return false;
+        }
+        return true;
     }
 
     private int afterReply(int removed, int blocker, int reply) {
@@ -157,6 +163,14 @@ final class RoutePuzzle {
         int replyTo = NONE;
         Xiangqi.Position beforeReply;
 
+        int hint() {
+            Turn[] choices = turns(at, blocker, removed, state(at, blocker, removed));
+            for (int left = 1; left <= limit - used; left++) {
+                for (Turn choice : choices) if (canFollow(choice, blocker, left)) return choice.destination;
+            }
+            return NONE;
+        }
+
         Result step(int to) {
             Turn move = null;
             for (Turn turn : turns(at, blocker, removed, state(at, blocker, removed))) {
@@ -170,11 +184,17 @@ final class RoutePuzzle {
             at = to;
             used++;
             position = position.play(source, to);
+            removed = move.removed;
             replyFrom = replyTo = NONE;
             beforeReply = null;
+            if (to == blocker) blocker = NONE;
+            int capturer = captureRunner(position, to, blocker);
+            if (capturer >= 0) {
+                playReply(capturer, to);
+                return Result.FAILED;
+            }
             if (to == goal) return Result.SUCCESS;
             if (used == limit) return Result.FAILED;
-            if (to == blocker) blocker = NONE;
             int hardest = -1;
             int reply = blocker;
             for (int candidate : move.replies) {
@@ -185,12 +205,7 @@ final class RoutePuzzle {
                     reply = candidate;
                 }
             }
-            if (reply == LOST) {
-                if (blocker >= 0 && position.error(blocker, at) == Xiangqi.Error.OK) {
-                    playReply(blocker, at);
-                }
-                return Result.FAILED;
-            }
+            if (reply == LOST) return Result.FAILED;
             if (reply != blocker) {
                 playReply(blocker, reply);
             }
@@ -208,6 +223,21 @@ final class RoutePuzzle {
         }
     }
 
+    private static Xiangqi.Position nonCheckingMove(Xiangqi.Position before, int from, int to) {
+        Xiangqi.Position after = before.play(from, to);
+        return after != null && !after.inCheck(true) ? after : null;
+    }
+
+    private static int captureRunner(Xiangqi.Position after, int target, int pawn) {
+        if (pawn >= 0 && nonCheckingMove(after, pawn, target) != null) return pawn;
+        for (int from = 0; from < Xiangqi.CELLS; from++) {
+            char piece = after.at(from);
+            if ((piece == 'r' || piece == 'n' || piece == 'c') &&
+                    nonCheckingMove(after, from, target) != null) return from;
+        }
+        return NONE;
+    }
+
     static RoutePuzzle generate(char piece, boolean capture, int limit, Random random) {
         return generate(piece, capture, limit, random, "");
     }
@@ -220,6 +250,10 @@ final class RoutePuzzle {
             Set<String> solvedBoards) {
         Set<String> exclusions = new HashSet<>(solvedBoards);
         exclusions.add(previousFen);
+        if (!capture && limit == 2 && random.nextInt(4) == 0) {
+            RoutePuzzle shortcut = captureShortcut(piece, random.nextBoolean());
+            if (shortcut != null && !exclusions.contains(shortcut.initialFen())) return shortcut;
+        }
         RoutePuzzle generated = search(piece, capture, limit, random, exclusions);
         if (piece == 'N' && (generated == null || generated.forcedSteps(generated.start, generated.defender, limit) < limit)) {
             for (long seed : new long[]{1024, 1701, 2601, 3245, 5710, 8192}) {
@@ -236,7 +270,41 @@ final class RoutePuzzle {
             generated = search(piece, capture, limit, random, Collections.singleton(previousFen));
             if (generated != null) return generated;
         }
+        if ("BPAK".indexOf(piece) >= 0) {
+            generated = search(piece, capture, limit, new Random(256 + limit), Collections.singleton(previousFen));
+            if (generated != null) return generated;
+        }
         return verifiedFallback(piece, capture, limit, previousFen);
+    }
+
+    private static RoutePuzzle captureShortcut(char runner, boolean mirror) {
+        char[] pieces = new char[Xiangqi.CELLS];
+        pieces[Xiangqi.cell(4, 9)] = 'K';
+        pieces[Xiangqi.cell(3, 0)] = 'k';
+        int start, target;
+        switch (runner) {
+            case 'R':
+                start = Xiangqi.cell(0, 6);
+                target = Xiangqi.cell(0, 3);
+                pieces[Xiangqi.cell(0, 5)] = 'n';
+                break;
+            case 'C':
+                start = Xiangqi.cell(0, 6);
+                target = Xiangqi.cell(0, 2);
+                pieces[Xiangqi.cell(0, 5)] = 'P';
+                pieces[Xiangqi.cell(0, 4)] = 'n';
+                break;
+            case 'N':
+                start = Xiangqi.cell(1, 8);
+                target = Xiangqi.cell(4, 5);
+                pieces[Xiangqi.cell(2, 8)] = 'R';
+                pieces[Xiangqi.cell(2, 6)] = 'r';
+                break;
+            default:
+                return null;
+        }
+        RoutePuzzle puzzle = new RoutePuzzle(runner, false, 2, target, start, Xiangqi.cell(8, 5), pieces);
+        return mirror ? puzzle.reflected() : puzzle;
     }
 
     private String initialFen() { return position(start, defender, true).fen(); }
@@ -256,10 +324,11 @@ final class RoutePuzzle {
         int bestDistance = 0;
         for (int layout = 0; layout < (piece == 'N' ? 96 : 48); layout++) {
             char[] fixed = scenery(piece, limit, random);
-            int goal = capture ? blackPawnSquare(fixed, 3, 8, NONE, random) : free(fixed, 1, 8, random);
+            int goal = routeGoal(fixed, piece, capture, random);
+            if (goal < 0) continue;
             if (capture) fixed[goal] = 'p';
             int guard = limit > 1 ? blackPawnSquare(fixed, 4, 7, goal, random) : NONE;
-            int[] candidates = startOrder(fixed, goal, random);
+            int[] candidates = startOrder(fixed, goal, piece, random);
             for (int i = 0; i < Math.min(4, candidates.length); i++) {
                 int start = candidates[i];
                 if (start == guard) continue;
@@ -303,19 +372,34 @@ final class RoutePuzzle {
 
     private static char[] scenery(char runner, int limit, Random random) {
         char[] board = new char[Xiangqi.CELLS];
-        board[Xiangqi.cell(4, 9)] = 'K';
+        if (runner != 'K') board[Xiangqi.cell(4, 9)] = 'K';
         board[Xiangqi.cell(random.nextBoolean() ? 3 : 5, 0)] = 'k';
         String obstacles = limit <= 2 ? "PP" : limit <= 5 ? "PPPPNN" : "PPPPPNNCCR";
         int runnerCount = 1;
         for (char obstacle : obstacles.toCharArray()) {
-            char piece = obstacle == runner && ++runnerCount > 2 ? 'R' : obstacle;
+            if (obstacle == 'P' && runner == 'P' && ++runnerCount > 5) continue;
+            char piece = obstacle == runner && runner != 'P' && ++runnerCount > 2 ? 'R' : obstacle;
             int at;
             do {
                 at = free(board, 1, piece == 'P' ? 6 : 9, random);
             } while (piece == 'P' && !redPawnAllowed(board, at));
             board[at] = piece;
         }
+        if (limit >= 2 && random.nextBoolean()) {
+            int at = free(board, 1, 8, random);
+            board[at] = "rnc".charAt(random.nextInt(3));
+        }
         return board;
+    }
+
+    private static int routeGoal(char[] board, char piece, boolean capture, Random random) {
+        int selected = NONE, count = 0;
+        for (int at = 0; at < board.length; at++) {
+            if (board[at] != 0 || !PositionEditor.allowed(piece, at)) continue;
+            if (capture && !Xiangqi.pawnCanOccupy('p', at)) continue;
+            if (random.nextInt(++count) == 0) selected = at;
+        }
+        return selected;
     }
 
     private static int free(char[] board, int firstRank, int lastRank, Random random) {
@@ -342,11 +426,11 @@ final class RoutePuzzle {
         return at;
     }
 
-    private static int[] startOrder(char[] fixed, int goal, Random random) {
+    private static int[] startOrder(char[] fixed, int goal, char piece, Random random) {
         int[] shuffled = new int[Xiangqi.CELLS];
         int count = 0;
         for (int at = 0; at < fixed.length; at++) {
-            if (at != goal && fixed[at] == 0) {
+            if (at != goal && fixed[at] == 0 && PositionEditor.allowed(piece, at)) {
                 shuffled[count++] = at;
             }
         }

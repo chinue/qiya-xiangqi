@@ -42,6 +42,7 @@ final class ChessBoard extends ViewGroup {
     private int checked = -1;
     private int guideFrom = -1;
     private int guideTo = -1;
+    private boolean trainingStar;
     private int adviceFrom = -1;
     private int adviceTo = -1;
     private Bitmap checkNotice;
@@ -148,6 +149,8 @@ final class ChessBoard extends ViewGroup {
         guideTo = to;
     }
 
+    void emphasizeTrainingStar() { trainingStar = true; }
+
     void suggest(int from, int to) {
         adviceFrom = from;
         adviceTo = to;
@@ -225,9 +228,9 @@ final class ChessBoard extends ViewGroup {
         if (guideTo >= 0) {
             boolean occupied = position.at(guideTo) != 0;
             float offset = occupied ? cellSize * .29f : 0;
-            paint.setColor(0xff285c47);
+            paint.setColor(trainingStar ? 0xffbc2024 : 0xff285c47);
             drawText(canvas, paint, "★", x(guideTo) + offset, y(guideTo) - offset,
-                    cellSize * (occupied ? .31f : .43f));
+                    cellSize * (occupied ? .31f : .43f) * (trainingStar ? 3f : 1f));
         }
         if (adviceFrom >= 0 && adviceTo >= 0) drawArrow(canvas, adviceFrom, adviceTo, 0xff176a4d, true);
         long now = SystemClock.uptimeMillis();
