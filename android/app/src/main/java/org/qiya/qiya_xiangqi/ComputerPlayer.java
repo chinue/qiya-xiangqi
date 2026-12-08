@@ -13,20 +13,27 @@ final class ComputerPlayer {
     private static final int INFINITY = MATE + 100;
     private static final int TABLE_SIZE = 1 << 15;
     private static final int EXACT = 0, LOWER = 1, UPPER = 2;
-    private static final String[] LABELS = {"初级·低", "初级·中", "初级·高",
-            "中级·低", "中级·中", "中级·高", "高级·低", "高级·中", "高级·高"};
-    private static final int[] DEPTHS = {1, 2, 3, 4, 5, 6, 7, 8, 9};
-    private static final int[] TACTICAL_DEPTHS = {2, 3, 4, 5, 6, 6, 6, 6, 6};
-    private static final int[] NOISE = {120, 70, 42, 25, 12, 6, 2, 0, 0};
-    private static final int[] NODES = {1000, 2600, 6000, 11000, 19000, 33000, 58000, 112000, 260000};
-    private static final int[] MILLIS = {50, 90, 150, 240, 360, 550, 850, 1400, 2400};
-    static final int DEFAULT = 1;
+    private static final String[] LABELS = {"一年级", "二年级", "三年级", "四年级", "五年级", "六年级",
+            "初一", "初二", "初三", "高一", "高二", "高三", "大学"};
+    private static final int[] DEPTHS = {1, 1, 2, 2, 3, 4, 4, 5, 6, 6, 7, 8, 9};
+    private static final int[] TACTICAL_DEPTHS = {1, 2, 3, 3, 4, 5, 5, 6, 6, 6, 6, 6, 6};
+    private static final int[] NOISE = {150, 120, 70, 55, 42, 25, 18, 12, 6, 4, 2, 0, 0};
+    private static final int[] NODES = {450, 1000, 2600, 4000, 6000, 11000, 14500, 19000, 33000, 45000,
+            58000, 112000, 260000};
+    private static final int[] MILLIS = {20, 50, 90, 120, 150, 240, 300, 360, 550, 700, 850, 1400, 2400};
+    // Map the original nine ratings to the grades with the same search settings.
+    private static final int[] LEGACY_LEVELS = {1, 2, 4, 5, 7, 8, 10, 11, 12};
+    static final int DEFAULT = 2;
     static final int HIGHEST = LABELS.length - 1;
     private final Random random = new Random();
 
     static String label(int level) { return LABELS[level]; }
     static String[] labels() { return LABELS.clone(); }
     static int timeBudgetMillis(int level) { return MILLIS[level]; }
+
+    static int fromLegacyLevel(int level) {
+        return level >= 0 && level < LEGACY_LEVELS.length ? LEGACY_LEVELS[level] : DEFAULT;
+    }
 
     int[] choose(Xiangqi.Position position, int level) {
         return choose(position, level, () -> false);

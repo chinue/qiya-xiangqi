@@ -8,12 +8,25 @@ import static org.junit.Assert.*;
 import static org.qiya.qiya_xiangqi.Xiangqi.cell;
 
 public class SearchPositionTest {
-    @Test public void difficultyBudgetsStartAtFiftyMillisecondsAndIncreaseAcrossNineLevels() {
-        int[] expected = {50, 90, 150, 240, 360, 550, 850, 1400, 2400};
+    @Test public void gradeBudgetsStartAtTwentyMillisecondsAndIncreaseAcrossThirteenGrades() {
+        String[] grades = {"一年级", "二年级", "三年级", "四年级", "五年级", "六年级",
+                "初一", "初二", "初三", "高一", "高二", "高三", "大学"};
+        int[] expected = {20, 50, 90, 120, 150, 240, 300, 360, 550, 700, 850, 1400, 2400};
+        assertArrayEquals(grades, ComputerPlayer.labels());
         assertEquals(expected.length - 1, ComputerPlayer.HIGHEST);
         for (int level = 0; level < expected.length; level++) {
-            assertEquals(ComputerPlayer.label(level), expected[level], ComputerPlayer.timeBudgetMillis(level));
+            assertEquals(grades[level], expected[level], ComputerPlayer.timeBudgetMillis(level));
         }
+    }
+
+    @Test public void savedNineLevelSettingsRestoreToTheEquivalentGrade() {
+        int[] legacyBudgets = {50, 90, 150, 240, 360, 550, 850, 1400, 2400};
+        for (int level = 0; level < legacyBudgets.length; level++) {
+            assertEquals(legacyBudgets[level], ComputerPlayer.timeBudgetMillis(ComputerPlayer.fromLegacyLevel(level)));
+        }
+        assertEquals(ComputerPlayer.DEFAULT, ComputerPlayer.fromLegacyLevel(1));
+        assertEquals(ComputerPlayer.HIGHEST, ComputerPlayer.fromLegacyLevel(8));
+        assertEquals(ComputerPlayer.DEFAULT, ComputerPlayer.fromLegacyLevel(-1));
     }
 
     @Test public void searchKeyMatchesRebuiltPositionsAfterCapturesKingMovesAndTurnChanges() {

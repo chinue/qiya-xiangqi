@@ -160,7 +160,7 @@ public final class MainActivity extends Activity {
             state.putBoolean("computer", playingComputer);
             state.putBoolean("machine-match", machineMatch);
             state.putBoolean("player-red", playerRed);
-            state.putInt("level", computerLevel);
+            state.putInt("grade-level", computerLevel);
             state.putInt("review-ply", reviewPly);
             state.putLong("search-time", lastComputerSearchNanos);
             state.putString("feedback", battleFeedback.display);
@@ -187,7 +187,7 @@ public final class MainActivity extends Activity {
             playingComputer = state.getBoolean("computer");
             machineMatch = state.getBoolean("machine-match");
             playerRed = state.getBoolean("player-red");
-            computerLevel = state.getInt("level", ComputerPlayer.DEFAULT);
+            computerLevel = state.getInt("grade-level", ComputerPlayer.fromLegacyLevel(state.getInt("level", -1)));
             resetGame();
             int[] moves = state.getIntArray("moves");
             for (int move : moves) {
@@ -1401,7 +1401,12 @@ public final class MainActivity extends Activity {
         LinearLayout body = screen();
         addHeader(body, "机器棋力", this::buildGameScreen);
         String[] labels = ComputerPlayer.labels();
+        LinearLayout grades = null;
         for (int index = 0; index < labels.length; index++) {
+            if (index % 3 == 0) {
+                grades = row();
+                add(body, grades, 4);
+            }
             int level = index;
             Button button = new Button(this);
             button.setText(labels[index]);
@@ -1412,7 +1417,9 @@ public final class MainActivity extends Activity {
                 computerLevel = level;
                 buildGameScreen();
             });
-            add(body, button, 4);
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+            cell.setMargins(dp(2), 0, dp(2), 0);
+            grades.addView(button, cell);
         }
     }
 

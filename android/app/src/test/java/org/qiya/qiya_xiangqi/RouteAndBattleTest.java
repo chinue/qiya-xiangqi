@@ -109,12 +109,12 @@ public class RouteAndBattleTest {
         assertFalse(displayed.redTurn);
     }
 
-    @Test public void allNineComputerLevelsChooseLegalMoves() {
+    @Test public void allThirteenComputerGradesChooseLegalMoves() {
         ComputerPlayer computer = new ComputerPlayer();
         Xiangqi.Position start = Xiangqi.Position.fromFen(Xiangqi.INITIAL_FEN);
         Xiangqi.Position black = start.play(cell(0, 6), cell(0, 5));
-        assertEquals(9, ComputerPlayer.labels().length);
-        assertEquals("高级·高", ComputerPlayer.label(ComputerPlayer.HIGHEST));
+        assertEquals(13, ComputerPlayer.labels().length);
+        assertEquals("大学", ComputerPlayer.label(ComputerPlayer.HIGHEST));
         for (int level = 0; level < ComputerPlayer.labels().length; level++) {
             int[] move = computer.choose(black, level);
             assertNotNull(ComputerPlayer.label(level), move);
