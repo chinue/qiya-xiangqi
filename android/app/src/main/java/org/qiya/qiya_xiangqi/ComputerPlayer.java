@@ -12,6 +12,9 @@ final class ComputerPlayer {
     private static final int MATE = 100000;
     private static final int INFINITY = MATE + 100;
     private static final int TABLE_SIZE = 1 << 15;
+    private static final int ROOK_CANNON_DEPTH = 14;
+    private static final int ROOK_CANNON_NODES = 1_400_000;
+    private static final int MAX_POSITIONAL_BONUS = 80;
     private static final int EXACT = 0, LOWER = 1, UPPER = 2;
     private static final String[] LABELS = {"一年级", "二年级", "三年级", "四年级", "五年级", "六年级",
             "初一", "初二", "初三", "高一", "高二", "高三", "大学"};
@@ -94,6 +97,7 @@ final class ComputerPlayer {
         final int[] killers = new int[32];
         final int[][] history = new int[2][Xiangqi.CELLS * Xiangqi.CELLS];
         int remaining;
+        boolean rookCannonEnding;
 
         Search(int level, long deadline, BooleanSupplier cancelled, Xiangqi.Position[] timeline) {
             this.level = level;
@@ -108,6 +112,10 @@ final class ComputerPlayer {
         }
 
         int[] run(Xiangqi.Position position) {
+            int startingPlan = level == HIGHEST ? RookCannonEndgame.score(position) : RookCannonEndgame.UNAVAILABLE;
+            rookCannonEnding = startingPlan != RookCannonEndgame.UNAVAILABLE;
+            if (rookCannonEnding) remaining = ROOK_CANNON_NODES;
+            int depthLimit = rookCannonEnding ? ROOK_CANNON_DEPTH : DEPTHS[level];
             List<Move> legal = candidates(position, false, -1, 0);
             legal.removeIf(move -> {
                 move.rootPosition = position.playCandidate(move.from, move.to);
@@ -115,11 +123,20 @@ final class ComputerPlayer {
             });
             if (legal.isEmpty()) return null;
             if (legal.size() == 1) return new int[]{legal.get(0).from, legal.get(0).to};
-            for (Move move : legal) move.bonus = random.nextInt(NOISE[level] + 1);
+            for (Move move : legal) {
+                move.bonus = random.nextInt(NOISE[level] + 1);
+                if (rookCannonEnding) {
+                    int replyPlan = RookCannonEndgame.score(move.rootPosition);
+                    if (replyPlan != RookCannonEndgame.UNAVAILABLE) {
+                        int progress = (-replyPlan - startingPlan) / 2;
+                        move.bonus += Math.max(-MAX_POSITIONAL_BONUS, Math.min(MAX_POSITIONAL_BONUS, progress));
+                    }
+                }
+            }
             path[0] = position;
             Move best = legal.get(0);
             try {
-                for (int depth = 1; depth <= DEPTHS[level]; depth++) {
+                for (int depth = 1; depth <= depthLimit; depth++) {
                     Move leading = best;
                     int top = -INFINITY;
                     for (Move candidate : legal) {
@@ -213,6 +230,10 @@ final class ComputerPlayer {
             if (repetition != null) return repetition;
             boolean checked = position.inCheck(position.redTurn);
             int estimate = evaluate(position);
+            if (rookCannonEnding) {
+                int endingScore = RookCannonEndgame.score(position);
+                if (endingScore != RookCannonEndgame.UNAVAILABLE) estimate += endingScore;
+            }
             if (left == 0 || (!checked && estimate >= beta)) {
                 return position.hasLegalMove() ? estimate : loss(checked, ply);
             }

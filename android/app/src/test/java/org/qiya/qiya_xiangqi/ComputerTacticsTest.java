@@ -29,6 +29,33 @@ public class ComputerTacticsTest {
         assertFalse(next.hasLegalMove());
     }
 
+    @Test public void universityDevelopsTheCannonInTheSavedRookCannonEnding() {
+        assertCannonDevelopsOnFlank("3k5/9/3r5/9/9/9/6C2/4R4/9/4K4 w", 6, 0, 2);
+        assertCannonDevelopsOnFlank("5k3/9/5r3/9/9/9/2C6/4R4/9/4K4 w", 2, 6, 8);
+    }
+
+    private void assertCannonDevelopsOnFlank(String fen, int fromFile, int firstFile, int lastFile) {
+        Xiangqi.Position position = Xiangqi.Position.fromFen(fen);
+        int[] move = new ComputerPlayer().choose(position, ComputerPlayer.HIGHEST);
+        assertNotNull(move);
+        assertEquals(cell(fromFile, 6), move[0]);
+        assertEquals(6, move[1] / Xiangqi.WIDTH);
+        int file = move[1] % Xiangqi.WIDTH;
+        assertTrue("The cannon should develop onto the defending general's flank", file >= firstFile && file <= lastFile);
+        assertEquals(Xiangqi.Error.OK, position.error(move[0], move[1]));
+    }
+
+    @Test public void endgamePlacementCannotOutweighImmediateCheckmate() {
+        Xiangqi.Position position = Xiangqi.Position.fromFen("3k5/9/9/R2r5/9/9/6C2/9/9/4K4 w");
+        assertNotEquals(RookCannonEndgame.UNAVAILABLE, RookCannonEndgame.score(position));
+        int[] move = new ComputerPlayer().choose(position, ComputerPlayer.HIGHEST);
+        assertNotNull(move);
+        Xiangqi.Position next = position.play(move[0], move[1]);
+        assertNotNull(next);
+        assertTrue(next.inCheck(false));
+        assertFalse(next.hasLegalMove());
+    }
+
     @Test public void compactMoveGenerationAgreesWithTheRuleValidatorAfterOpeningMoves() {
         Xiangqi.Position position = Xiangqi.Position.fromFen(Xiangqi.INITIAL_FEN)
                 .play(cell(7, 7), cell(4, 7))
