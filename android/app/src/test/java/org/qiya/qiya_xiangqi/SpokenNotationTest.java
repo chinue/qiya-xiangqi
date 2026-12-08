@@ -25,6 +25,16 @@ public class SpokenNotationTest {
         assertEquals("黑江四进一。", VoiceCopy.move(general, cell(3, 0), cell(3, 1)).speech);
     }
 
+    @Test public void checkmateSpeaksTheResultWithoutTheLastMove() {
+        VoiceCopy move = new VoiceCopy("紅車九平六，吃黑車。", "吃黑居。红居九平六。");
+        VoiceCopy mate = VoiceCopy.checkmate(true).withMove(move, Xiangqi.Outcome.CHECKMATE, true);
+        assertEquals("将死，红方赢了！", mate.display);
+        assertEquals("绝杀，红方赢了！", mate.speech);
+        assertEquals(mate.speech, VoiceCopy.checkmate(true).withMove(move, Xiangqi.Outcome.CHECKMATE, false).speech);
+        assertEquals("棋盘已重摆。", VoiceCopy.RESET_BOARD.display);
+        assertEquals("棋盘已崇摆。", VoiceCopy.RESET_BOARD.speech);
+    }
+
     @Test public void boardFileLabelsMatchNotationAndFeedbackUsesChessTerms() {
         assertEquals("九", MoveNotation.fileLabel(0, true));
         assertEquals("一", MoveNotation.fileLabel(8, true));

@@ -49,7 +49,20 @@ final class TacticalThreats {
         return true;
     }
 
-    private static int value(char piece) {
+    static int captureGain(Xiangqi.Position ready, int from, int target) {
+        char victim = ready.at(target);
+        if (victim == 0) return 0;
+        Xiangqi.Position captured = ready.play(from, target);
+        if (captured == null) return 0;
+        for (int defender = 0; defender < Xiangqi.CELLS; defender++) {
+            if (captured.error(defender, target) == Xiangqi.Error.OK) {
+                return value(victim) - value(ready.at(from));
+            }
+        }
+        return value(victim);
+    }
+
+    static int value(char piece) {
         switch (Character.toLowerCase(piece)) {
             case 'r': return 9;
             case 'n':
@@ -57,6 +70,7 @@ final class TacticalThreats {
             case 'a':
             case 'b': return 2;
             case 'p': return 1;
+            case 0: return 0;
             default: return 100;
         }
     }

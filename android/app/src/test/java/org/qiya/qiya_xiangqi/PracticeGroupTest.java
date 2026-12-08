@@ -62,6 +62,17 @@ public class PracticeGroupTest {
         assertFalse(TacticalPattern.ROOK_FORK.accepts(position, after, 47, 65));
     }
 
+    @Test public void discoveredCheckCannotTradeARookForACannon() {
+        Xiangqi.Position start = Xiangqi.Position.fromFen("9/5k3/9/6r2/9/5N3/4pR3/9/2c6/5K3 w");
+        Xiangqi.Position check = start.play(50, 57);
+        assertNotNull(check);
+        Xiangqi.Position escape = check.play(58, 59);
+        assertNotNull(escape);
+        assertEquals('R', check.at(59));
+        assertEquals(4, TacticalThreats.captureGain(escape, 57, 74));
+        assertFalse(TacticalPattern.ROOK_HORSE.accepts(start, check, 50, 57));
+    }
+
     private void assertGroups(BeginnerCourse course, BeginnerCourse.Topic topic, int expectedGroups, int expectedSeeds) {
         List<PracticeGroup> groups = PracticeGroup.of(course, topic);
         assertEquals(expectedGroups, groups.size());

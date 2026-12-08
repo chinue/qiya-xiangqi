@@ -20,6 +20,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.SpannableStringBuilder;
+import android.text.Layout;
 import android.text.TextUtils;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -99,6 +100,7 @@ public final class MainActivity extends Activity {
     private boolean machineMatch;
     private boolean battleScreenVisible;
     private boolean historyVisible;
+    private boolean levelPickerVisible;
     private boolean foreground;
     private boolean confirmingMachineMatch;
     private boolean playerRed = true;
@@ -163,6 +165,8 @@ public final class MainActivity extends Activity {
             state.putString("battle-name", battleName);
             state.putBoolean("computer", playingComputer);
             state.putBoolean("machine-match", machineMatch);
+            state.putBoolean("level-picker-visible", levelPickerVisible);
+            state.putBoolean("restart-pending", restartPending);
             state.putBoolean("player-red", playerRed);
             state.putInt("grade-level", computerLevel);
             state.putInt("machine-grade-level", machineLevel);
@@ -207,6 +211,8 @@ public final class MainActivity extends Activity {
                 if (blocked != null) game.forfeitRepetition(blocked);
             }
             reviewPly = Math.min(state.getInt("review-ply", -1), game.plyCount() - 1);
+            restartPending = state.getBoolean("restart-pending") && game.plyCount() > 0 &&
+                    game.outcome() == Xiangqi.Outcome.PLAYING;
             lastComputerSearchNanos = state.getLong("search-time", -1);
             battleFeedback = new VoiceCopy(state.getString("feedback", VoiceCopy.START.display));
         }
@@ -224,13 +230,15 @@ public final class MainActivity extends Activity {
             return true;
         }
         if (game == null) return false;
-        buildGameScreen();
+        if (state.getBoolean("level-picker-visible")) selectComputerLevel();
+        else buildGameScreen();
         return true;
     }
 
     private LinearLayout screen() {
         battleScreenVisible = false;
         historyVisible = false;
+        levelPickerVisible = false;
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(PAPER);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -286,9 +294,9 @@ public final class MainActivity extends Activity {
         add(body, labeledButton(R.drawable.ic_learn, "中级 · 战术进阶", 0xffffffff, GREEN,
                 this::showIntermediate), 5);
         add(body, labeledButton(R.drawable.ic_people, "双人对战", MINT, GREEN,
-                () -> startBattle(false, Xiangqi.INITIAL_FEN, "")), 12);
+                () -> startBattle(false, false, Xiangqi.INITIAL_FEN, "")), 12);
         add(body, labeledButton(R.drawable.ic_computer, "人机对战", MINT, GREEN,
-                () -> startBattle(true, Xiangqi.INITIAL_FEN, "")), 5);
+                () -> startBattle(true, false, Xiangqi.INITIAL_FEN, "")), 5);
         add(body, labeledButton(R.drawable.ic_board, "摆谱", MINT, GREEN,
                 () -> showEditor(this::showHome)), 5);
         voiceNotice = text(VoiceCopy.UNAVAILABLE, 14, GREEN, false);
@@ -344,7 +352,7 @@ public final class MainActivity extends Activity {
         updateVoiceNotice();
     }
 
-    private void startBattle(boolean computer, String fen, String name) {
+    private void startBattle(boolean computer, boolean dualMachine, String fen, String name) {
         activeDrill = null;
         activeGroup = null;
         practice = null;
@@ -354,7 +362,7 @@ public final class MainActivity extends Activity {
         clock.removeCallbacksAndMessages(null);
         computerRequest++;
         playingComputer = computer;
-        machineMatch = false;
+        machineMatch = dualMachine;
         playerRed = true;
         computerLevel = savedBattleLevel(false);
         machineLevel = savedBattleLevel(true);
@@ -577,13 +585,16 @@ public final class MainActivity extends Activity {
             mode.setAllCaps(false);
             mode.setTextSize(18);
             mode.setTextColor(GREEN);
-            mode.setSingleLine(true);
+            mode.setSingleLine(false);
             mode.setGravity(Gravity.CENTER);
-            mode.setPadding(dp(4), 0, dp(4), 0);
+            mode.setPadding(dp(4), dp(3), dp(4), dp(3));
             styleButton(mode, MINT, this::toggleBattleMode);
-            mode.setMinHeight(0);
-            mode.setMinimumHeight(0);
+            mode.setMinHeight(dp(40));
+            mode.setMinimumHeight(dp(40));
             battleTitle = mode;
+            mode.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if (view == battleTitle && right - left != oldRight - oldLeft) updateBattleTitle();
+            });
             updateBattleTitle();
             title = mode;
         } else {
@@ -591,7 +602,7 @@ public final class MainActivity extends Activity {
             title = text(name, 22, GREEN, true);
             title.setPadding(dp(10), 0, dp(6), 0);
         }
-        bar.addView(title, new LinearLayout.LayoutParams(0, dp(compact ? 40 : 48), 1));
+        bar.addView(title, new LinearLayout.LayoutParams(0, compact ? -2 : dp(48), 1));
         if (compact && (playingComputer || machineMatch)) {
             Button level = new Button(this);
             level.setText(levelTitle());
@@ -682,7 +693,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canPlay() {
-        if (machineMatch && hasBattleReview()) return false;
+        if (restartPending || (machineMatch && hasBattleReview())) return false;
         if (reviewPly >= 0) return hasBattleReview();
         return !completed && !isComputerTurn(game.position()) &&
                 game.outcome() == Xiangqi.Outcome.PLAYING;
@@ -699,8 +710,8 @@ public final class MainActivity extends Activity {
 
     private boolean canComputerMove() {
         return game != null && !isFinishing() && !isDestroyed() && !confirmingMachineMatch && game.outcome() == Xiangqi.Outcome.PLAYING &&
-                isComputerTurn(game.position()) &&
-                (!machineMatch || (foreground && battleScreenVisible && reviewPly < 0 && !restartPending));
+                isComputerTurn(game.position()) && !restartPending &&
+                (!machineMatch || (foreground && battleScreenVisible && reviewPly < 0));
     }
 
     private void queueComputerTurn() {
@@ -770,13 +781,20 @@ public final class MainActivity extends Activity {
             recordMistake();
             VoiceCopy feedback = assessment != null ? new VoiceCopy("这题先记下，继续下一题。") :
                     lesson.matePattern != null && game.outcome() == Xiangqi.Outcome.CHECKMATE ?
-                            new VoiceCopy("这步也将死了，再试试这题的杀法。") : VoiceCopy.TRY_AGAIN;
-            renderMove(new VoiceCopy(feedback.display, move.speech + feedback.speech));
+                            new VoiceCopy("这步也将死了，再试试这题的杀法。", "绝杀。再试试这题的杀法。") :
+                            VoiceCopy.TRY_AGAIN;
+            renderMove(feedback.withMove(move, game.outcome(), false));
             if (assessment == null) showLessonResult(false);
             return;
         }
         if (lesson != null) completeLesson();
-        if (shortGame != null) shortGame.recordPlayerTurn();
+        if (shortGame != null) {
+            shortGame.recordPlayerTurn();
+            if (game.outcome() != Xiangqi.Outcome.PLAYING) {
+                finishAssessment();
+                return;
+            }
+        }
         Xiangqi.Position after = game.position();
         boolean check = after.inCheck(after.redTurn);
         VoiceCopy outcome = game.outcome() == Xiangqi.Outcome.PLAYING ?
@@ -789,10 +807,9 @@ public final class MainActivity extends Activity {
             outcome = new VoiceCopy(warning);
         }
         boolean urgent = !capture && (check || game.outcome() != Xiangqi.Outcome.PLAYING);
-        renderMove(new VoiceCopy(outcome.display, urgent ? outcome.speech + move.speech : move.speech + outcome.speech));
+        renderMove(outcome.withMove(move, game.outcome(), urgent));
         if (capture) board.showCapture();
-        if (shortGame != null && game.outcome() != Xiangqi.Outcome.PLAYING) finishAssessment();
-        else queueComputerTurn();
+        queueComputerTurn();
         if (lesson != null && assessment == null) showLessonResult(true);
     }
 
@@ -823,7 +840,7 @@ public final class MainActivity extends Activity {
                 restartPending = false;
                 renderBattleReview();
                 renderGameControls();
-                if (machineMatch) queueComputerTurn();
+                queueComputerTurn();
             });
             addBoardAction(R.drawable.ic_reset, "重新开局", GREEN, 0xffffffff, this::resetBattle);
         } else if (shortGame != null) {
@@ -980,7 +997,7 @@ public final class MainActivity extends Activity {
             resetBattle();
         } else {
             restartPending = true;
-            if (machineMatch) cancelComputerTurn();
+            cancelComputerTurn();
             clearBattleHint();
             renderBattleReview();
             renderGameControls();
@@ -990,7 +1007,7 @@ public final class MainActivity extends Activity {
     private void resetBattle() {
         cancelComputerTurn();
         resetGame();
-        render(new VoiceCopy("棋盘已重摆。"));
+        render(VoiceCopy.RESET_BOARD);
         queueComputerTurn();
     }
 
@@ -1288,7 +1305,7 @@ public final class MainActivity extends Activity {
             if (shortGame != null) finishAssessment();
             else {
                 VoiceCopy result = battleResult();
-                renderMove(new VoiceCopy(result.display, played.speech + result.speech));
+                renderMove(result.withMove(played, game.outcome(), false));
             }
         } else {
             boolean check = game.position().inCheck(game.position().redTurn);
@@ -1307,7 +1324,7 @@ public final class MainActivity extends Activity {
     private VoiceCopy battleResult() {
         String winner = VoiceCopy.side(!game.position().redTurn) + "方赢了！";
         switch (game.outcome()) {
-            case CHECKMATE: return new VoiceCopy("将死，" + winner);
+            case CHECKMATE: return VoiceCopy.checkmate(!game.position().redTurn);
             case STALEMATE: return new VoiceCopy("困毙，" + winner);
             case REPETITION: return VoiceCopy.REPETITION_DRAW;
             case REPETITION_LOSS: return repetitionLoss();
@@ -1331,7 +1348,7 @@ public final class MainActivity extends Activity {
 
     private void finishAssessment() {
         if (shortGame == null) return;
-        VoiceCopy verdict = game.outcome() == Xiangqi.Outcome.REPETITION_LOSS ? repetitionLoss() : null;
+        VoiceCopy verdict = game.outcome() == Xiangqi.Outcome.PLAYING ? null : battleResult();
         boolean passed = shortGame.qualifies(answers, assessment.size());
         boolean enoughAnswers = ShortGame.enoughAnswers(answers, assessment.size());
         boolean played = shortGame.playerTurns() > 0;
@@ -1412,6 +1429,10 @@ public final class MainActivity extends Activity {
             timed.setSpan(new RelativeSizeSpan(.65f), title.length(), timed.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             timed.setSpan(new ForegroundColorSpan(android.graphics.Color.BLACK),
                     title.length(), timed.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            int width = battleTitle.getWidth() - battleTitle.getPaddingLeft() - battleTitle.getPaddingRight();
+            if (width > 0 && Layout.getDesiredWidth(timed, battleTitle.getPaint()) > width) {
+                timed.replace(title.length(), title.length() + 2, "\n");
+            }
             label = timed;
         }
         battleTitle.setText(label);
@@ -1424,6 +1445,7 @@ public final class MainActivity extends Activity {
         cancelComputerTurn();
         clearBattleHint();
         LinearLayout body = screen();
+        levelPickerVisible = true;
         addHeader(body, "机器棋力", this::buildGameScreen);
         String[] labels = ComputerPlayer.labels();
         int currentLevel = activeBattleLevel();
@@ -1525,7 +1547,8 @@ public final class MainActivity extends Activity {
     }
 
     private void openSavedBattle(String fen, String name) {
-        startBattle(game != null && hasBattleReview() && playingComputer, fen, name);
+        boolean fromBattle = game != null && hasBattleReview();
+        startBattle(fromBattle && playingComputer, fromBattle && machineMatch, fen, name);
     }
 
     private final class EditorPage {

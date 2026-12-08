@@ -34,12 +34,13 @@ enum TacticalPattern {
                     .anyMatch(target -> !TacticalThreats.winsMaterial(before, from, target));
         }
         if (!after.inCheck(false) || !after.hasLegalMove()) return false;
-        if (singlePiece()) return after.givesCheckFrom(to, true) && collects(before, after, from, to);
+        int firstGain = TacticalThreats.value(before.at(to));
+        if (singlePiece()) return after.givesCheckFrom(to, true) && collects(before, after, from, to, firstGain);
         char partner = moving == first ? second : first;
         for (int at = 0; at < Xiangqi.CELLS; at++) {
             if (after.at(at) != partner) continue;
-            if ((after.givesCheckFrom(at, true) && collects(before, after, from, to)) ||
-                    (after.givesCheckFrom(to, true) && collects(before, after, at, at))) return true;
+            if ((after.givesCheckFrom(at, true) && collects(before, after, from, to, firstGain)) ||
+                    (after.givesCheckFrom(to, true) && collects(before, after, at, at, firstGain))) return true;
         }
         return false;
     }
@@ -55,7 +56,7 @@ enum TacticalPattern {
         return targets;
     }
 
-    private static boolean collects(Xiangqi.Position before, Xiangqi.Position after, int from, int at) {
+    private static boolean collects(Xiangqi.Position before, Xiangqi.Position after, int from, int at, int firstGain) {
         for (int target : targets(before, after, from, at, true)) {
             boolean forced = true;
             for (int black = 0; black < Xiangqi.CELLS && forced; black++) {
@@ -63,7 +64,9 @@ enum TacticalPattern {
                 for (int reply : after.destinations(black)) {
                     Xiangqi.Position next = after.play(black, reply);
                     int victim = black == target ? reply : target;
-                    if (!next.canSelect(at) || !TacticalThreats.winsMaterial(next, at, victim)) {
+                    int loss = TacticalThreats.value(after.at(reply));
+                    int gain = TacticalThreats.captureGain(next, at, victim);
+                    if (gain <= 0 || firstGain + gain <= loss) {
                         forced = false;
                         break;
                     }

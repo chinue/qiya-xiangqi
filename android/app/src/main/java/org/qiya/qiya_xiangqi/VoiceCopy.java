@@ -93,10 +93,21 @@ final class VoiceCopy {
         return new VoiceCopy(display, speech + "。");
     }
 
+    static VoiceCopy checkmate(boolean red) {
+        String winner = side(red) + "方赢了！";
+        return new VoiceCopy("将死，" + winner, "绝杀，" + winner);
+    }
+
+    VoiceCopy withMove(VoiceCopy move, Xiangqi.Outcome outcome, boolean resultFirst) {
+        if (outcome == Xiangqi.Outcome.CHECKMATE) return this;
+        return new VoiceCopy(display, resultFirst ? speech + move.speech : move.speech + speech);
+    }
+
     static VoiceCopy check(boolean respondingRed) {
         return new VoiceCopy("将军，" + side(respondingRed) + "方应将。");
     }
 
+    static final VoiceCopy RESET_BOARD = new VoiceCopy("棋盘已重摆。", "棋盘已崇摆。");
     static final VoiceCopy REPETITION_DRAW = new VoiceCopy("三次重复局面，判和。");
     static final VoiceCopy START = new VoiceCopy("红方先走。");
     static final VoiceCopy SUCCESS = new VoiceCopy("走对了，学会这一招啦！");

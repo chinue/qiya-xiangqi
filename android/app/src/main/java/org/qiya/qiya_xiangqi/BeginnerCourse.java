@@ -210,7 +210,7 @@ final class BeginnerCourse {
                 "Re6>e1 Pf0 kf1 Ca6 cf6 rg6 Ke7", "Cf4>b4 kf0 Pe6 Rf6 cb7 Ke7 rb9",
                 "Cf0>f7 ke0 Ri0 rg1 Pa6 cc7 Kd7", "Rc5>f5 rc2 kf2 Pc4 Cc7 cg7 Kd9");
         tacticSet(TacticalPattern.ROOK_HORSE,
-                "Ra2>d2 Na1 kd1 cb3 re5 Kf9", "Rc2>f2 kf0 Nf5 rg7 Kf9 ch9",
+                "Ra2>d2 Na1 kd1 cb3 Pd3 re5 Kf9", "Rc2>f2 kf0 Nf5 rg7 Kf9 ch9",
                 "Ri2>d2 ca0 kd0 re5 Nd7 Kd8", "Nd6>c4 kd2 cc6 re6 Rf6 Kf9",
                 "Rh4>d4 kd2 Nd5 rh6 cc7 Kd9", "Nd5>f6 kd1 rc3 Rd6 cg8 Kd9");
         tacticSet(TacticalPattern.CANNON_HORSE,
