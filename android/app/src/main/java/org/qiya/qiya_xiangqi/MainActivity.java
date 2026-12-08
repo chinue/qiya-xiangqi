@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -60,7 +61,7 @@ public final class MainActivity extends Activity {
     private static final int MINT = 0xffe7efe1;
     private static final int MOVE_RED = 0xffa7372a;
     private static final int MOVE_BLACK = 0xff000000;
-    private static final int MOVE_NUMBER_BLUE = 0xff225bb5;
+    private static final int ACCENT_BLUE = 0xff225bb5;
 
     private SystemVoice voice;
     private boolean muted;
@@ -266,6 +267,25 @@ public final class MainActivity extends Activity {
         return body;
     }
 
+    @SuppressWarnings("deprecation")
+    private CharSequence homeTitle() {
+        String name = "棋芽";
+        String version;
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException unavailable) {
+            return name;
+        }
+        if (version == null || version.isEmpty()) return name;
+
+        SpannableStringBuilder label = new SpannableStringBuilder(name).append("  ");
+        int versionStart = label.length();
+        label.append("v").append(version);
+        label.setSpan(new ForegroundColorSpan(ACCENT_BLUE), versionStart, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setSpan(new RelativeSizeSpan(.48f), versionStart, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return label;
+    }
+
     private void showHome() {
         machineMatch = false;
         activeEditor = null;
@@ -274,6 +294,7 @@ public final class MainActivity extends Activity {
         LinearLayout body = screen();
         LinearLayout bar = row();
         TextView brand = text("棋芽", 25, GREEN, true);
+        brand.setText(homeTitle());
         bar.addView(brand, new LinearLayout.LayoutParams(0, dp(48), 1));
         ImageButton sound = iconButton(muted ? R.drawable.ic_muted : R.drawable.ic_listen,
                 muted ? "开声音" : "关声音", () -> {
@@ -1144,7 +1165,7 @@ public final class MainActivity extends Activity {
             step.setAllCaps(false);
             String number = ply + ".";
             SpannableStringBuilder label = new SpannableStringBuilder(number).append(" ").append(move.notation);
-            label.setSpan(new ForegroundColorSpan(MOVE_NUMBER_BLUE), 0, number.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            label.setSpan(new ForegroundColorSpan(ACCENT_BLUE), 0, number.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             label.setSpan(new RelativeSizeSpan(.85f), 0, number.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             step.setText(label);
             step.setTextColor(move.red ? MOVE_RED : MOVE_BLACK);
