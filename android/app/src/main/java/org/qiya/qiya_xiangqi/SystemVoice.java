@@ -93,7 +93,7 @@ final class SystemVoice {
             // A quick computer reply must not replace the player's move announcement.
             int queue = move && lastWasMove ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH;
             lastWasMove = move;
-            if (voice == null || engine.speak(text, queue, null, Integer.toString(++nextId))
+            if (voice == null || engine.speak(VoiceCopy.forSynthesis(text), queue, null, Integer.toString(++nextId))
                     != TextToSpeech.SUCCESS) unavailable.run();
         }
     }

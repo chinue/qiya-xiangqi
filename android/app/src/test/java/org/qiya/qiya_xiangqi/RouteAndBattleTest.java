@@ -15,6 +15,7 @@ public class RouteAndBattleTest {
                     RoutePuzzle first = RoutePuzzle.generate(piece, capture, limit, new Random(1024 + limit));
                     String description = piece + " capture=" + capture + " budget=" + limit;
                     assertTrue(description, first.canForce(first.start, first.defender, limit));
+                    if (limit > 1) assertFalse(description, first.canForce(first.start, first.defender, 1));
                     assertEquals(description, limit > 1, first.defender >= 0);
                     assertEquals(description, capture, first.position(first.start, first.defender, true)
                             .at(first.goal) == 'p');
@@ -29,6 +30,7 @@ public class RouteAndBattleTest {
                     RoutePuzzle second = RoutePuzzle.generate(piece, capture, limit, new Random(1024 + limit), original);
                     assertNotEquals(description, original, second.position(second.start, second.defender, true).fen());
                     assertTrue(description, second.canForce(second.start, second.defender, limit));
+                    if (limit > 1) assertFalse(description, second.canForce(second.start, second.defender, 1));
                     if (piece == 'N') assertEquals(description, limit,
                             second.forcedSteps(second.start, second.defender, limit));
                 }

@@ -13,6 +13,6 @@ enum MovementDrill {
     }
 
     int maxSteps() {
-        return this == HORSE || this == ROOK || this == CANNON ? RoutePuzzle.MAX_STEPS : 3;
+        return this == HORSE || this == ROOK || this == CANNON ? RoutePuzzle.MAX_STEPS : 5;
     }
 }

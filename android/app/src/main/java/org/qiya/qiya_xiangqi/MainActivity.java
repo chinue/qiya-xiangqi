@@ -22,10 +22,13 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.SpannableStringBuilder;
 import android.text.Layout;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
+import android.text.style.UnderlineSpan;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.DragEvent;
 import android.view.MotionEvent;
@@ -62,7 +65,9 @@ public final class MainActivity extends Activity {
     private static final int MOVE_RED = 0xffa7372a;
     private static final int MOVE_BLACK = 0xff000000;
     private static final int ACCENT_BLUE = 0xff225bb5;
+    private static final int BATTLE_TITLE_TEXT_SP = 15;
     private static final String SPEECH_RATE_KEY = "voice-rate";
+    private static final String HINT_MINIMUM_LEVEL_KEY = "hint-minimum-level";
     private static final float[] SPEECH_RATES = {0.5f, 0.8f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f};
 
     private SystemVoice voice;
@@ -98,7 +103,7 @@ public final class MainActivity extends Activity {
     private final Handler clock = new Handler(Looper.getMainLooper());
     private final Runnable updateClock = this::tick;
     private final Runnable opponentTurn = this::computerTurn;
-    private final ComputerPlayer opponent = new ComputerPlayer();
+    private final HceComputerPlayer opponent = new HceComputerPlayer();
     private boolean playingComputer;
     private boolean machineMatch;
     private boolean battleScreenVisible;
@@ -107,8 +112,8 @@ public final class MainActivity extends Activity {
     private boolean foreground;
     private boolean confirmingMachineMatch;
     private boolean playerRed = true;
-    private int computerLevel = ComputerPlayer.DEFAULT;
-    private int machineLevel = ComputerPlayer.HIGHEST;
+    private int computerLevel = HceComputerPlayer.DEFAULT;
+    private int machineLevel = HceComputerPlayer.HIGHEST;
     private SharedPreferences settings;
     private TextView battleTitle;
     private long lastComputerSearchNanos = -1;
@@ -165,7 +170,7 @@ public final class MainActivity extends Activity {
         state.putBoolean("muted", muted);
         state.putBoolean("history-visible", historyVisible);
         if (game != null && hasBattleReview()) {
-            state.putString("battle-fen", battleFen);
+            savePositionState(state, "battle-fen", battleFen);
             state.putString("battle-name", battleName);
             state.putBoolean("computer", playingComputer);
             state.putBoolean("machine-match", machineMatch);
@@ -186,16 +191,37 @@ public final class MainActivity extends Activity {
             state.putIntArray("moves", moves);
         }
         if (activeEditor != null) {
-            state.putString("editor-fen", activeEditor.setup.position().fen());
+            savePositionState(state, "editor-fen", activeEditor.setup.position().fen());
             state.putBoolean("editor-flipped", activeEditor.flipped);
         }
+    }
+
+    private static void savePositionState(Bundle state, String key, String fen) {
+        try {
+            state.putByteArray(key + "-compact", PositionCodec.pack(fen));
+        } catch (IllegalArgumentException unsupported) {
+            state.putString(key, fen);
+        }
+    }
+
+    private static String restorePositionState(Bundle state, String key) {
+        byte[] compact = state.getByteArray(key + "-compact");
+        if (compact != null) {
+            try {
+                return PositionCodec.unpack(compact).fen();
+            } catch (IllegalArgumentException ignored) {
+                // Ignore a damaged position and use any legacy state.
+            }
+        }
+        return state.getString(key);
     }
 
     private boolean restoreSession(Bundle state) {
         if (state == null) return false;
         muted = state.getBoolean("muted");
-        if (state.containsKey("battle-fen")) {
-            battleFen = state.getString("battle-fen");
+        String savedBattleFen = restorePositionState(state, "battle-fen");
+        if (savedBattleFen != null) {
+            battleFen = savedBattleFen;
             battleName = state.getString("battle-name", "");
             playingComputer = state.getBoolean("computer");
             machineMatch = state.getBoolean("machine-match");
@@ -221,8 +247,9 @@ public final class MainActivity extends Activity {
             battleFeedback = new VoiceCopy(state.getString("feedback", VoiceCopy.START.display));
         }
         Runnable back = game == null ? this::showHome : this::buildGameScreen;
-        if (state.containsKey("editor-fen")) {
-            activeEditor = new EditorPage(back, new PositionEditor(state.getString("editor-fen")),
+        String savedEditorFen = restorePositionState(state, "editor-fen");
+        if (savedEditorFen != null) {
+            activeEditor = new EditorPage(back, new PositionEditor(savedEditorFen),
                     state.getBoolean("editor-flipped"));
         }
         if (state.getBoolean("history-visible")) {
@@ -273,22 +300,34 @@ public final class MainActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
-    private CharSequence homeTitle() {
-        String name = "棋芽";
-        String version;
+    private String appVersion() {
         try {
-            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException unavailable) {
-            return name;
+            return null;
         }
-        if (version == null || version.isEmpty()) return name;
+    }
 
-        SpannableStringBuilder label = new SpannableStringBuilder(name).append("  ");
+    private CharSequence homeTitle(String version) {
+        SpannableStringBuilder label = new SpannableStringBuilder("棋芽");
+        label.setSpan(new UnderlineSpan(), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (TextUtils.isEmpty(version)) return label;
+        label.append("  ");
         int versionStart = label.length();
         label.append("v").append(version);
         label.setSpan(new ForegroundColorSpan(ACCENT_BLUE), versionStart, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         label.setSpan(new RelativeSizeSpan(.48f), versionStart, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return label;
+    }
+
+    private void showAbout(String version) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.about_title)
+                .setMessage(getString(R.string.about_release,
+                        TextUtils.isEmpty(version) ? getString(R.string.version_unavailable) : "v" + version,
+                        getString(R.string.release_date)))
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
     }
 
     private void showHome() {
@@ -298,8 +337,11 @@ public final class MainActivity extends Activity {
         setBackAction(null);
         LinearLayout body = screen();
         LinearLayout bar = row();
+        String version = appVersion();
         TextView brand = text("棋芽", 25, GREEN, true);
-        brand.setText(homeTitle());
+        brand.setText(homeTitle(version));
+        brand.setFocusable(true);
+        brand.setOnClickListener(view -> showAbout(version));
         bar.addView(brand, new LinearLayout.LayoutParams(0, dp(48), 1));
         ImageButton sound = iconButton(muted ? R.drawable.ic_muted : R.drawable.ic_listen,
                 muted ? "开声音" : "关声音", () -> {
@@ -346,12 +388,20 @@ public final class MainActivity extends Activity {
 
     private void showCourse(boolean intermediate) {
         puzzleRequest++;
+        reviewing = false;
         route = null;
         activeGroup = null;
         LinearLayout body = screen();
         addHeader(body, intermediate ? "中级 · 战术进阶" : "初级 · 走法入门", this::showHome);
         if (!intermediate) {
-            add(body, labeledButton(R.drawable.ic_learn, "走法", 0xffffffff, GREEN, this::showMovementList), 4);
+            int done = 0;
+            int target = 0;
+            for (MovementDrill drill : MovementDrill.values()) {
+                done += progress.drillCompleted(drill, course);
+                target += progress.drillTarget(drill);
+            }
+            add(body, labeledButton(R.drawable.ic_learn, "走法 · " + done + "/" + target,
+                    0xffffffff, GREEN, this::showMovementList), 4);
         }
         for (BeginnerCourse.Topic group : BeginnerCourse.topics(intermediate)) {
             if (group == BeginnerCourse.Topic.MOVES || !group.listed()) continue;
@@ -382,20 +432,166 @@ public final class MainActivity extends Activity {
         LinearLayout body = screen();
         addHeader(body, "设置", this::showHome);
         add(body, labeledButton(R.drawable.ic_computer, "默认棋力", MINT, GREEN, this::showBattleDefaults), 5);
+        add(body, labeledButton(R.drawable.ic_hint,
+                "提示最低棋力  ·  " + HceComputerPlayer.label(hintMinimumLevel()), MINT, GREEN,
+                this::showHintMinimumPicker), 5);
+        add(body, labeledButton(R.drawable.ic_settings, "棋力参数", MINT, GREEN, this::showSearchParameters), 5);
         add(body, labeledButton(R.drawable.ic_listen, "语音倍速  ·  " + speechRateLabel(savedSpeechRate()),
                 MINT, GREEN, this::showSpeechSettings), 5);
         add(body, labeledButton(R.drawable.ic_learn, "练习题量", MINT, GREEN,
                 () -> askParent(this::showPracticeSettings)), 5);
+        add(body, labeledButton(R.drawable.ic_next, "多步练习步数", MINT, GREEN, this::showMultiStepSettings), 5);
+    }
+
+    private int hintMinimumLevel() {
+        return settings.getInt(HINT_MINIMUM_LEVEL_KEY, HceComputerPlayer.PROVINCIAL);
+    }
+
+    private void showHintMinimumPicker() {
+        showGradePicker("提示最低棋力", hintMinimumLevel(), this::showSettings, level -> {
+            settings.edit().putInt(HINT_MINIMUM_LEVEL_KEY, level).apply();
+            showSettings();
+        });
+    }
+
+    private void showSearchParameters() {
+        LinearLayout body = screen();
+        addHeader(body, "棋力参数", this::showSettings);
+        add(body, labeledButton(R.drawable.ic_edit, "自动填充中间等级", MINT, GREEN,
+                this::confirmFillSearchParameters), 5);
+        add(body, text("每步用时结合本机测速和各档搜索预算估算，随局面变化。", 14, GREEN, false), 8);
+        for (int level = HceComputerPlayer.DEFAULT; level <= HceComputerPlayer.HIGHEST; level++) {
+            int selected = level;
+            ComputerPlayer.Parameters p = searchParameters(level);
+            String label = HceComputerPlayer.label(level) + " • " + searchEstimate(level, p);
+            Button summary = labeledButton(R.drawable.ic_edit, label, 0xffffffff, GREEN,
+                    () -> editSearchParameters(selected));
+            summary.setPadding(dp(8), dp(8), dp(8), dp(8));
+            summary.setCompoundDrawablePadding(dp(6));
+            fitSingleLineOnLayout(summary, 12);
+            add(body, summary, 5);
+        }
+    }
+
+    private void editSearchParameters(int level) {
+        LinearLayout body = screen();
+        addHeader(body, HceComputerPlayer.label(level) + "棋力参数", this::showSearchParameters);
+        ComputerPlayer.Parameters current = searchParameters(level);
+        add(body, text(searchEstimate(level, current), 15, GREEN, false), 6);
+        int elo = HceComputerPlayer.targetElo(level);
+        if (elo == 0 && HceComputerPlayer.ratedElo(level) > 0) {
+            add(body, text("实测配平 • MultiPV " + HceComputerPlayer.multiPv(level), 14, GREEN, false), 6);
+        }
+        EditText skill = addSearchParameterInput(body,
+                elo == 0 ? "Skill Level（0–20）" : "Skill Level（由 UCI_Elo 决定，取整）", current.skill());
+        skill.setEnabled(elo == 0);
+        EditText depth = addSearchParameterInput(body, "搜索深度（1–60）", current.depth());
+        EditText nodes = addSearchParameterInput(body, "搜索节点上限", current.nodes());
+        add(body, labeledButton(R.drawable.ic_confirm, "保存", GREEN, 0xffffffff, () -> {
+            int skillValue = enteredNumber(skill);
+            int depthValue = enteredNumber(depth);
+            int nodeValue = enteredNumber(nodes);
+            if (skillValue < 0 || skillValue > ComputerPlayer.MAX_SKILL) {
+                skill.setError("请输入 0 到 " + ComputerPlayer.MAX_SKILL);
+                skill.requestFocus();
+            } else if (depthValue < 1 || depthValue > ComputerPlayer.MAX_DEPTH) {
+                depth.setError("请输入 1 到 " + ComputerPlayer.MAX_DEPTH);
+                depth.requestFocus();
+            } else if (nodeValue < 1) {
+                nodes.setError("请输入 1 到 2147483647");
+                nodes.requestFocus();
+            } else {
+                SharedPreferences.Editor editor = settings.edit();
+                putSearchParameters(editor, level, new ComputerPlayer.Parameters(skillValue, depthValue, nodeValue));
+                editor.apply();
+                showSearchParameters();
+            }
+        }), 12);
+        String key = "search." + level + ".";
+        if (settings.contains(key + "depth")) {
+            add(body, labeledButton(R.drawable.ic_reset, "恢复本档默认参数", MINT, GREEN, () -> {
+                settings.edit().remove(key + "skill").remove(key + "depth").remove(key + "nodes").apply();
+                showSearchParameters();
+            }), 5);
+        }
+    }
+
+    private String searchEstimate(int level, ComputerPlayer.Parameters parameters) {
+        int elo = HceComputerPlayer.estimatedElo(level, parameters);
+        String rating = HceComputerPlayer.targetElo(level) != 0 ? "目标 UCI_Elo " + elo
+                : HceComputerPlayer.ratedElo(level) != 0 ? "目标 " + elo + " Elo"
+                : elo == 0 ? "等级分待测" : "预估 " + elo + " Elo";
+        double millis = HceComputerPlayer.estimatedMillis(settings, level, parameters);
+        return rating + " • 每步约 " + searchDuration(millis) + " • 上限 " +
+                searchDuration(HceComputerPlayer.timeBudgetMillis(settings, level));
+    }
+
+    private String searchDuration(double millis) {
+        if (millis >= 1000) return String.format(Locale.ROOT, "%.1f 秒", millis / 1000);
+        return String.format(Locale.ROOT, millis >= 10 ? "%.0f ms" : "%.1f ms", millis);
+    }
+
+    private EditText addSearchParameterInput(LinearLayout body, String label, int value) {
+        EditText input = numberInput(Integer.toString(value));
+        input.setId(View.generateViewId());
+        TextView title = text(label, 15, GREEN, true);
+        title.setLabelFor(input.getId());
+        add(body, title, 8);
+        add(body, input, 0);
+        return input;
+    }
+
+    private void confirmFillSearchParameters() {
+        String lowest = HceComputerPlayer.label(HceComputerPlayer.DEFAULT);
+        String highest = HceComputerPlayer.label(HceComputerPlayer.PROVINCIAL);
+        new AlertDialog.Builder(this)
+                .setTitle("自动填充中间等级")
+                .setMessage("按" + lowest + "和" + highest + "的参数等比计算，替换中间等级的参数。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("填充", (dialog, which) -> fillSearchParameters())
+                .show();
+    }
+
+    private void fillSearchParameters() {
+        int first = HceComputerPlayer.DEFAULT;
+        int last = HceComputerPlayer.PROVINCIAL;
+        ComputerPlayer.Parameters lowest = searchParameters(first);
+        ComputerPlayer.Parameters highest = searchParameters(last);
+        SharedPreferences.Editor editor = settings.edit();
+        for (int level = first + 1; level < last; level++) {
+            putSearchParameters(editor, level, HceComputerPlayer.interpolateGrade(level, lowest, highest));
+        }
+        editor.apply();
+        showSearchParameters();
+        Toast.makeText(this, "已填充中间等级", Toast.LENGTH_SHORT).show();
+    }
+
+    private ComputerPlayer.Parameters searchParameters(int level) {
+        ComputerPlayer.Parameters defaults = HceComputerPlayer.defaults(level);
+        String key = "search." + level + ".";
+        int skill = HceComputerPlayer.targetElo(level) == 0
+                ? settings.getInt(key + "skill", defaults.skill()) : defaults.skill();
+        return new ComputerPlayer.Parameters(skill,
+                settings.getInt(key + "depth", defaults.depth()), settings.getInt(key + "nodes", defaults.nodes()));
+    }
+
+    private ComputerPlayer.Parameters customSearchParameters(int level) {
+        return settings.contains("search." + level + ".depth") ? searchParameters(level) : null;
+    }
+
+    private void putSearchParameters(SharedPreferences.Editor editor, int level, ComputerPlayer.Parameters p) {
+        String key = "search." + level + ".";
+        editor.putInt(key + "skill", p.skill()).putInt(key + "depth", p.depth()).putInt(key + "nodes", p.nodes());
     }
 
     private void showBattleDefaults() {
         LinearLayout body = screen();
         addHeader(body, "默认棋力", this::showSettings);
         add(body, labeledButton(R.drawable.ic_computer,
-                "人机默认  ·  " + ComputerPlayer.label(defaultBattleLevel(false)), MINT, GREEN,
+                "人机默认  ·  " + HceComputerPlayer.label(defaultBattleLevel(false)), MINT, GREEN,
                 () -> showDefaultGradePicker(false)), 5);
         add(body, labeledButton(R.drawable.ic_computer,
-                "双机默认  ·  " + ComputerPlayer.label(defaultBattleLevel(true)), MINT, GREEN,
+                "双机默认  ·  " + HceComputerPlayer.label(defaultBattleLevel(true)), MINT, GREEN,
                 () -> showDefaultGradePicker(true)), 5);
     }
 
@@ -406,7 +602,7 @@ public final class MainActivity extends Activity {
                     showDefaultGradePicker(dualMachine);
                 });
         if (settings.contains(battleLevelKey(dualMachine))) {
-            String current = ComputerPlayer.label(savedBattleLevel(dualMachine));
+            String current = HceComputerPlayer.label(savedBattleLevel(dualMachine));
             add(body, text("对弈沿用上次选择：" + current, 15, GREEN, false), 12);
             add(body, labeledButton(R.drawable.ic_reset, "对弈使用默认棋力", MINT, GREEN, () -> {
                 settings.edit().remove(battleLevelKey(dualMachine)).apply();
@@ -453,6 +649,32 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void showMultiStepSettings() {
+        LinearLayout body = screen();
+        addHeader(body, "多步练习步数", this::showSettings);
+        for (CourseProgress.MultiStep practice : CourseProgress.MultiStep.values()) {
+            int icon = practice == CourseProgress.MultiStep.PROTECTION ? R.drawable.ic_shield : R.drawable.ic_next;
+            add(body, labeledButton(icon, "多步" + practice.label + " · 最多" + progress.multiSteps(practice) + "步",
+                    MINT, GREEN, () -> showMultiStepPicker(practice)), 5);
+        }
+    }
+
+    private void showMultiStepPicker(CourseProgress.MultiStep practice) {
+        LinearLayout body = screen();
+        addHeader(body, "多步" + practice.label, this::showMultiStepSettings);
+        for (int steps = 2; steps <= practice.maximum; steps++) {
+            int choice = steps;
+            boolean selected = steps == progress.multiSteps(practice);
+            Button button = labeledButton(R.drawable.ic_next, "最多" + steps + "步", selected ? MINT : 0xffffffff,
+                    GREEN, () -> {
+                        progress.setMultiSteps(practice, choice);
+                        showMultiStepSettings();
+                    });
+            button.setSelected(selected);
+            add(body, button, 5);
+        }
+    }
+
     private void startBattle(boolean computer, boolean dualMachine, String fen, String name) {
         activeGroup = null;
         practice = null;
@@ -472,13 +694,14 @@ public final class MainActivity extends Activity {
     }
 
     private void showReview(boolean intermediate) {
+        puzzleRequest++;
         activeGroup = null;
         reviewing = true;
         intermediateReview = intermediate;
         practice = progress.due(course, intermediate);
         LinearLayout body = screen();
         addHeader(body, "错题回炉", () -> showCourse(intermediate));
-        if (practice.isEmpty()) {
+        if (addGeneratedReviews(body, intermediate) == 0 && practice.isEmpty()) {
             add(body, text("今天没有到期的练习。", 16, GREEN, false), 10);
         }
         for (int index = 0; index < practice.size(); index++) {
@@ -490,6 +713,40 @@ public final class MainActivity extends Activity {
                 openLesson(item);
             }), 4);
         }
+    }
+
+    private int addGeneratedReviews(LinearLayout body, boolean intermediate) {
+        List<PracticeGroup> groups = new ArrayList<>();
+        for (BeginnerCourse.Topic topic : BeginnerCourse.topics(intermediate)) {
+            if (topic.listed() && topic != BeginnerCourse.Topic.MOVES) groups.addAll(PracticeGroup.of(course, topic));
+        }
+        int count = 0;
+        for (ExerciseReview entry : progress.practiceReview()) {
+            try {
+                if (!intermediate && entry.key().startsWith("route:")) {
+                    MovementDrill drill = entry.drill();
+                    RoutePuzzle reviewedRoute = entry.openRoute(drill);
+                    add(body, labeledButton(pieceIcon(drill.piece), drill.title, 0xffffffff, GREEN, () -> {
+                        puzzle = reviewedRoute;
+                        showRoute(drill);
+                    }), 4);
+                    count++;
+                    continue;
+                }
+                for (PracticeGroup group : groups) {
+                    if (!group.key.equals(entry.key())) continue;
+                    PracticeSequence exercise = entry.openSequence(group);
+                    char checker = exercise instanceof MateSequence mate ? mate.checker : 0;
+                    add(body, labeledButton(groupIcon(group), group.title, 0xffffffff, GREEN,
+                            () -> showSequence(group, exercise, exercise.limit, checker)), 4);
+                    count++;
+                    break;
+                }
+            } catch (IllegalArgumentException | IndexOutOfBoundsException ignored) {
+                // Invalid saved reviews do not block the rest of the list.
+            }
+        }
+        return count;
     }
 
     private void showPracticeGroups(BeginnerCourse.Topic topic) {
@@ -549,6 +806,7 @@ public final class MainActivity extends Activity {
 
     private void showMovementList() {
         puzzleRequest++;
+        reviewing = false;
         activeGroup = null;
         route = null;
         lesson = null;
@@ -640,7 +898,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openMovementDrill(MovementDrill drill) {
-        generateRoute(drill, progress.drillCapture(drill), Math.min(drill.maxSteps(), progress.drillSteps(drill)));
+        showRouteOptions(drill, progress.drillCapture(drill));
     }
 
     private void openLesson(Lesson item) {
@@ -668,18 +926,14 @@ public final class MainActivity extends Activity {
         if (compact) {
             Button mode = new Button(this);
             mode.setAllCaps(false);
-            mode.setTextSize(18);
             mode.setTextColor(GREEN);
-            mode.setSingleLine(false);
             mode.setGravity(Gravity.CENTER);
-            mode.setPadding(dp(4), dp(3), dp(4), dp(3));
+            mode.setPadding(dp(3), dp(3), dp(3), dp(3));
             styleButton(mode, MINT, this::toggleBattleMode);
             mode.setMinHeight(dp(40));
             mode.setMinimumHeight(dp(40));
             battleTitle = mode;
-            mode.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-                if (view == battleTitle && right - left != oldRight - oldLeft) updateBattleTitle();
-            });
+            fitSingleLineOnLayout(mode, BATTLE_TITLE_TEXT_SP);
             updateBattleTitle();
             title = mode;
         } else {
@@ -692,13 +946,13 @@ public final class MainActivity extends Activity {
             Button level = new Button(this);
             level.setText(levelTitle());
             level.setTextColor(GREEN);
-            level.setTextSize(14);
-            level.setPadding(dp(8), 0, dp(8), 0);
+            level.setPadding(dp(3), 0, dp(3), 0);
             level.setAllCaps(false);
             styleButton(level, MINT, this::selectComputerLevel);
             level.setMinHeight(0);
             level.setMinimumHeight(0);
-            bar.addView(level, new LinearLayout.LayoutParams(-2, dp(38)));
+            fitSingleLineOnLayout(level, 12);
+            bar.addView(level, new LinearLayout.LayoutParams(dp(52), dp(38)));
         }
         if (lesson != null) {
             bar.addView(iconButton(R.drawable.ic_listen, "听题目", () -> say(instruction().speech)));
@@ -1139,11 +1393,16 @@ public final class MainActivity extends Activity {
         }
         findingHint = true;
         int request = ++hintRequest;
-        int level = activeBattleLevel();
-        Xiangqi.Position[] timeline = game.searchHistory(displayedPly());
+        int level = Math.max(activeBattleLevel(), hintMinimumLevel());
+        ComputerPlayer.Parameters parameters = customSearchParameters(level);
+        int ply = displayedPly();
+        Xiangqi.Position[] timeline = game.searchHistory(ply);
+        int[] history = HceComputerPlayer.previousMoves(game, ply, timeline);
+        int timeout = HceComputerPlayer.timeBudgetMillis(settings, level);
         renderBattleReview();
         puzzleWorker.execute(() -> {
-            int[] suggestion = opponent.choose(timeline, level, () -> request != hintRequest);
+            int[] suggestion = opponent.choose(timeline, history, level, parameters, timeout,
+                    () -> request != hintRequest);
             runOnUiThread(() -> {
                 if (request != hintRequest || isDestroyed() || game == null ||
                         game.positionAt(displayedPly()) != position) return;
@@ -1273,7 +1532,7 @@ public final class MainActivity extends Activity {
         if (assessment != null) {
             answers++;
         } else if (activeGroup != null) {
-            progress.solveGroup(activeGroup, originalLesson.fen);
+            progress.solveGroup(activeGroup, originalLesson.fen, false);
         } else if (!lesson.id.isEmpty()) {
             progress.complete(lesson);
             if (reviewing && !missed) progress.reviewed(lesson);
@@ -1347,9 +1606,13 @@ public final class MainActivity extends Activity {
         }
         int request = ++computerRequest;
         int level = activeBattleLevel();
+        ComputerPlayer.Parameters parameters = customSearchParameters(level);
+        int[] history = HceComputerPlayer.previousMoves(game, game.plyCount(), timeline);
+        int timeout = HceComputerPlayer.timeBudgetMillis(settings, level);
         puzzleWorker.execute(() -> {
             long started = SystemClock.elapsedRealtimeNanos();
-            int[] move = opponent.choose(timeline, level, () -> request != computerRequest);
+            int[] move = opponent.choose(timeline, history, level, parameters, timeout,
+                    () -> request != computerRequest);
             long searchNanos = SystemClock.elapsedRealtimeNanos() - started;
             runOnUiThread(() -> {
                 if (request == computerRequest && game != null && game.position() == before && !isDestroyed()) {
@@ -1494,7 +1757,7 @@ public final class MainActivity extends Activity {
 
     private int defaultBattleLevel(boolean dualMachine) {
         return settings.getInt(defaultLevelKey(dualMachine),
-                dualMachine ? ComputerPlayer.HIGHEST : ComputerPlayer.DEFAULT);
+                dualMachine ? HceComputerPlayer.HIGHEST : HceComputerPlayer.DEFAULT);
     }
 
     private int savedBattleLevel(boolean dualMachine) {
@@ -1503,7 +1766,7 @@ public final class MainActivity extends Activity {
 
     private int activeBattleLevel() { return machineMatch ? machineLevel : computerLevel; }
 
-    private String levelTitle() { return ComputerPlayer.label(activeBattleLevel()); }
+    private String levelTitle() { return HceComputerPlayer.label(activeBattleLevel()); }
 
     private void updateBattleTitle() {
         if (battleTitle == null) return;
@@ -1513,16 +1776,13 @@ public final class MainActivity extends Activity {
             String elapsed = lastComputerSearchNanos < 1_000_000 ? "<1 ms" :
                     Math.round(lastComputerSearchNanos / 1_000_000.0) + " ms";
             SpannableStringBuilder timed = new SpannableStringBuilder(title).append("  ").append(elapsed);
-            timed.setSpan(new RelativeSizeSpan(.65f), title.length(), timed.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            timed.setSpan(new RelativeSizeSpan(.75f), title.length(), timed.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             timed.setSpan(new ForegroundColorSpan(android.graphics.Color.BLACK),
                     title.length(), timed.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            int width = battleTitle.getWidth() - battleTitle.getPaddingLeft() - battleTitle.getPaddingRight();
-            if (width > 0 && Layout.getDesiredWidth(timed, battleTitle.getPaint()) > width) {
-                timed.replace(title.length(), title.length() + 2, "\n");
-            }
             label = timed;
         }
         battleTitle.setText(label);
+        fitSingleLine(battleTitle, BATTLE_TITLE_TEXT_SP);
         String nextMode = machineMatch ? (playingComputer ? "人机对战" : "双人对战") :
                 playingComputer ? "双人对战" : "人机对战";
         battleTitle.setContentDescription(label + "，点击切换到" + nextMode);
@@ -1543,7 +1803,7 @@ public final class MainActivity extends Activity {
     private LinearLayout showGradePicker(String title, int currentLevel, Runnable back, IntConsumer select) {
         LinearLayout body = screen();
         addHeader(body, title, back);
-        String[] labels = ComputerPlayer.labels();
+        String[] labels = HceComputerPlayer.labels();
         LinearLayout grades = null;
         for (int index = 0; index < labels.length; index++) {
             if (index % 3 == 0) {
@@ -1854,6 +2114,7 @@ public final class MainActivity extends Activity {
 
     private void showSequenceOptions(PracticeGroup group) {
         puzzleRequest++;
+        reviewing = false;
         LinearLayout body = screen();
         addHeader(body, group.title, () -> showPracticeGroups(group.topic));
         if (group.topic == BeginnerCourse.Topic.MATES && group.title.equals("白脸將")) {
@@ -1870,14 +2131,22 @@ public final class MainActivity extends Activity {
             }
             add(body, pieces, 5);
         }
-        for (int step = 1; step <= group.maxSteps(); step++) {
-            int limit = step;
-            add(body, labeledButton(R.drawable.ic_next, "最多" + limit + "步", 0xffffffff, GREEN,
-                    () -> generateSequence(group, limit, sequenceChecker)), 5);
-        }
+        CourseProgress.MultiStep practice = CourseProgress.MultiStep.forTopic(group.topic);
+        int total = progress.groupTarget(group);
+        String one = stepModeLabel(practice, false, progress.groupCompleted(group, false), total);
+        String multi = stepModeLabel(practice, true, progress.groupCompleted(group, true), total);
+        add(body, labeledButton(R.drawable.ic_next, one, 0xffffffff, GREEN,
+                () -> generateSequence(group, 1, sequenceChecker)), 5);
+        add(body, labeledButton(R.drawable.ic_next, multi, 0xffffffff, GREEN,
+                () -> generateSequence(group, progress.multiSteps(practice), sequenceChecker)), 5);
+    }
+
+    private String stepModeLabel(CourseProgress.MultiStep practice, boolean multi, int completed, int total) {
+        return (multi ? "多步" : "一步") + practice.label + " · " + completed + "/" + CourseProgress.modeTarget(total, multi);
     }
 
     private void generateSequence(PracticeGroup group, int limit, char checker) {
+        reviewing = false;
         activeGroup = group;
         String previous = progress.lastGroupBoard(group);
         Set<String> solved = progress.groupExclusions(group);
@@ -1892,7 +2161,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (request != puzzleRequest || isDestroyed()) return;
                     progress.rememberGroupBoard(group, exercise.opening.fen());
-                    showSequence(group, exercise, checker);
+                    showSequence(group, exercise, limit, checker);
                 });
             } catch (IllegalStateException unavailable) {
                 runOnUiThread(() -> {
@@ -1905,14 +2174,15 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void showSequence(PracticeGroup group, PracticeSequence exercise, char checker) {
+    private void showSequence(PracticeGroup group, PracticeSequence exercise, int requestedLimit, char checker) {
         PracticeSequence.Session session = exercise.new Session();
         selected = session.runner;
         lastFrom = lastTo = -1;
         LinearLayout body = screen();
-        addHeader(body, group.title, () -> showSequenceOptions(group),
-                iconButton(R.drawable.ic_listen, "听题目", () -> say(exercise.instruction)),
-                iconButton(R.drawable.ic_shuffle, "刷新", () -> generateSequence(group, exercise.limit, checker)));
+        View listen = iconButton(R.drawable.ic_listen, "听题目", () -> say(exercise.instruction));
+        if (reviewing) addHeader(body, group.title, () -> showReview(group.topic.intermediate()), listen);
+        else addHeader(body, group.title, () -> showSequenceOptions(group), listen,
+                    iconButton(R.drawable.ic_shuffle, "刷新", () -> generateSequence(group, requestedLimit, checker)));
         prompt = text("", 16, GREEN, true);
         prompt.setBackground(background(MINT, 14));
         prompt.setPadding(dp(12), dp(9), dp(12), dp(9));
@@ -1925,10 +2195,12 @@ public final class MainActivity extends Activity {
                     renderSequence(exercise, session, VoiceCopy.select(session.position.at(at)), false);
                 } else {
                     int from = session.runner >= 0 ? session.runner : selected;
-                    if (from >= 0 && from != at) sequenceStep(group, exercise, session, checker, from, at);
+                    if (from >= 0 && from != at) sequenceStep(group, exercise, session, requestedLimit, checker, from, at);
                 }
             }
-            @Override public void drag(int from, int to) { sequenceStep(group, exercise, session, checker, from, to); }
+            @Override public void drag(int from, int to) {
+                sequenceStep(group, exercise, session, requestedLimit, checker, from, to);
+            }
         });
         board.emphasizeTrainingStar();
         add(body, board, 9);
@@ -1961,7 +2233,7 @@ public final class MainActivity extends Activity {
     }
 
     private void sequenceStep(PracticeGroup group, PracticeSequence exercise, PracticeSequence.Session session,
-            char checker, int from, int to) {
+            int requestedLimit, char checker, int from, int to) {
         if (session.finished) return;
         if (session.runner >= 0 && session.runner != from) {
             renderSequence(exercise, session, new VoiceCopy("请移动标记的练习棋子。"), false);
@@ -1981,27 +2253,30 @@ public final class MainActivity extends Activity {
         lastTo = black == null ? to : session.replyTo;
         selected = session.runner;
         boolean success = answer.result == PracticeSequence.Result.SUCCESS;
-        if (success) progress.solveGroup(group, exercise.opening.fen());
+        if (success) progress.solveGroup(group, exercise.opening.fen(), requestedLimit > 1);
+        if (session.finished) progress.practiceResult(ExerciseReview.sequence(group, exercise), success);
         String speech = success && exercise instanceof MateSequence ? "绝杀。完成了这题。" :
                 red.speech + (black == null ? "" : black.speech) + answer.feedback;
         VoiceCopy result = new VoiceCopy(answer.feedback, speech);
         renderSequence(exercise, session, result, true);
         if (session.finished) {
-            showResultControls(() -> showSequence(group, exercise, checker),
-                    () -> generateSequence(group, exercise.limit, checker),
-                    success ? () -> generateSequence(group, Math.min(group.maxSteps(), exercise.limit + 1), checker) : null);
+            Runnable next = reviewing ? () -> showReview(group.topic.intermediate()) :
+                    () -> generateSequence(group, requestedLimit, checker);
+            showResultControls(() -> showSequence(group, exercise, requestedLimit, checker),
+                    reviewing ? null : next, success ? next : null);
         }
     }
 
-    private void showDifficulty(MovementDrill drill, boolean capture) {
+    private void showRouteOptions(MovementDrill drill, boolean capture) {
         puzzleRequest++;
+        reviewing = false;
         LinearLayout body = screen();
-        addHeader(body, "难度与目标", this::showMovementList);
+        addHeader(body, drill.title, this::showMovementList);
         LinearLayout goals = row();
         Button land = labeledButton(R.drawable.ic_next, "走到星星处", capture ? PAPER : GREEN,
-                capture ? GREEN : 0xffffffff, () -> showDifficulty(drill, false));
+                capture ? GREEN : 0xffffffff, () -> showRouteOptions(drill, false));
         Button take = labeledButton(R.drawable.ic_board, "吃指定棋子", capture ? GREEN : PAPER,
-                capture ? 0xffffffff : GREEN, () -> showDifficulty(drill, true));
+                capture ? 0xffffffff : GREEN, () -> showRouteOptions(drill, true));
         land.setSelected(!capture);
         take.setSelected(capture);
         goals.addView(land, new LinearLayout.LayoutParams(0, -2, 1));
@@ -2009,32 +2284,25 @@ public final class MainActivity extends Activity {
         second.leftMargin = dp(6);
         goals.addView(take, second);
         add(body, goals, 7);
-        for (int first = 1; first <= drill.maxSteps(); first += 3) {
-            LinearLayout choices = row();
-            for (int steps = first; steps < first + 3; steps++) {
-                int limit = steps;
-                boolean selected = capture == progress.drillCapture(drill) &&
-                        limit == progress.drillSteps(drill);
-                Button button = labeledButton(R.drawable.ic_next, "最多" + limit + "步",
-                        selected ? MINT : 0xffffffff, GREEN, () -> generateRoute(drill, capture, limit));
-                button.setSelected(selected);
-                LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, -2, 1);
-                size.setMargins(dp(2), 0, dp(2), 0);
-                button.setPadding(dp(5), dp(5), dp(5), dp(5));
-                choices.addView(button, size);
-            }
-            add(body, choices, 5);
-        }
+        CourseProgress.MultiStep practice = CourseProgress.MultiStep.MOVEMENT;
+        int total = progress.drillTarget(drill);
+        String one = stepModeLabel(practice, false, progress.drillCompleted(drill, course, false), total);
+        String multi = stepModeLabel(practice, true, progress.drillCompleted(drill, course, true), total);
+        add(body, labeledButton(R.drawable.ic_next, one, 0xffffffff, GREEN, () -> generateRoute(drill, capture, 1)), 5);
+        add(body, labeledButton(R.drawable.ic_next, multi, 0xffffffff, GREEN,
+                () -> generateRoute(drill, capture, Math.min(drill.maxSteps(), progress.multiSteps(practice)))), 5);
     }
 
     private void generateRoute(MovementDrill drill, boolean capture, int limit) {
-        progress.rememberRouteOptions(drill, capture, limit);
+        reviewing = false;
+        progress.rememberRouteGoal(drill, capture);
         String previousFen = progress.lastDrillBoard(drill);
-        Set<String> solved = progress.drillExclusions(drill);
+        Set<String> solved = progress.drillExclusions(drill, course);
         int request = ++puzzleRequest;
         LinearLayout body = screen();
-        addHeader(body, drill.title, this::showMovementList);
-        add(body, text("正在准备新棋局…", 17, GREEN, false), 12);
+        addHeader(body, drill.title, () -> showRouteOptions(drill, capture));
+        TextView loading = text("正在准备新棋局…", 17, GREEN, false);
+        add(body, loading, 12);
         puzzleWorker.execute(() -> {
             try {
                 RoutePuzzle generated = RoutePuzzle.generate(drill.piece, capture, limit, new Random(), previousFen, solved);
@@ -2044,9 +2312,12 @@ public final class MainActivity extends Activity {
                     progress.rememberDrillBoard(drill, routeFen());
                     showRoute(drill);
                 });
-            } catch (RuntimeException error) {
+            } catch (IllegalStateException unavailable) {
                 runOnUiThread(() -> {
-                    if (request == puzzleRequest && !isDestroyed()) showDifficulty(drill, capture);
+                    if (request != puzzleRequest || isDestroyed()) return;
+                    loading.setText("这次没有准备好棋局，请再试一次。");
+                    add(body, labeledButton(R.drawable.ic_shuffle, "换一局", MINT, GREEN,
+                            () -> generateRoute(drill, capture, limit)), 8);
                 });
             }
         });
@@ -2060,9 +2331,10 @@ public final class MainActivity extends Activity {
         selected = route.at;
         lastFrom = lastTo = -1;
         LinearLayout body = screen();
-        addHeader(body, drill.title, this::showMovementList,
-                iconButton(R.drawable.ic_settings, "难度与目标", () -> showDifficulty(drill, puzzle.capture)),
-                iconButton(R.drawable.ic_shuffle, "刷新", () -> generateRoute(drill, puzzle.capture, puzzle.limit)));
+        if (reviewing) addHeader(body, drill.title, () -> showReview(false));
+        else addHeader(body, drill.title, () -> showRouteOptions(drill, puzzle.capture),
+                    iconButton(R.drawable.ic_settings, "难度与目标", () -> showRouteOptions(drill, puzzle.capture)),
+                    iconButton(R.drawable.ic_shuffle, "刷新", () -> generateRoute(drill, puzzle.capture, puzzle.limit)));
         prompt = text("", 16, GREEN, true);
         prompt.setBackground(background(MINT, 14));
         prompt.setPadding(dp(12), dp(9), dp(12), dp(9));
@@ -2128,14 +2400,13 @@ public final class MainActivity extends Activity {
         }
         routeFinished = true;
         boolean success = result == RoutePuzzle.Result.SUCCESS;
-        if (success) progress.solveDrill(drill, routeFen());
+        if (success) progress.solveDrill(drill, course, routeFen(), puzzle.limit > 1);
+        progress.practiceResult(ExerciseReview.route(drill, puzzle), success);
         VoiceCopy feedback = success ? new VoiceCopy("走对了！") :
                 new VoiceCopy(route.replyTo == to ? "黑卒吃子了，换条线路再试。" : "这次没走到目标。");
         renderRoute(new VoiceCopy(feedback.display, movesSpoken + feedback.speech), true);
-        showResultControls(() -> showRoute(drill),
-                () -> generateRoute(drill, puzzle.capture, puzzle.limit), success ?
-                () -> generateRoute(drill, puzzle.capture, Math.min(drill.maxSteps(), puzzle.limit + 1)) :
-                null);
+        Runnable next = reviewing ? () -> showReview(false) : () -> generateRoute(drill, puzzle.capture, puzzle.limit);
+        showResultControls(() -> showRoute(drill), reviewing ? null : next, success ? next : null);
     }
 
     private void showLessonResult(boolean success) {
@@ -2184,7 +2455,7 @@ public final class MainActivity extends Activity {
     private void showResultControls(Runnable retry, Runnable replace, Runnable next) {
         controls.removeAllViews();
         addBoardAction(R.drawable.ic_reset, "重来", MINT, GREEN, retry);
-        addBoardAction(R.drawable.ic_shuffle, "换一局", MINT, GREEN, replace);
+        if (replace != null) addBoardAction(R.drawable.ic_shuffle, "换一局", MINT, GREEN, replace);
         if (next != null) addBoardAction(R.drawable.ic_next, "下一局", GREEN, 0xffffffff, next);
     }
 
@@ -2320,6 +2591,26 @@ public final class MainActivity extends Activity {
         button.setOnClickListener(view -> action.run());
     }
 
+    private void fitSingleLineOnLayout(TextView view, int textSizeSp) {
+        view.setSingleLine(true);
+        view.setTextSize(textSizeSp);
+        view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft) fitSingleLine(view, textSizeSp);
+        });
+    }
+
+    private void fitSingleLine(TextView view, int textSizeSp) {
+        int available = view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight();
+        if (available <= 1) return;
+        float preferred = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textSizeSp,
+                view.getResources().getDisplayMetrics());
+        TextPaint paint = new TextPaint(view.getPaint());
+        paint.setTextSize(preferred);
+        float required = Layout.getDesiredWidth(view.getText(), paint);
+        float fitted = required > available - 1 ? preferred * (available - 1) / required : preferred;
+        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted);
+    }
+
     private GradientDrawable background(int color, int radius) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
@@ -2335,6 +2626,15 @@ public final class MainActivity extends Activity {
         super.onStart();
         foreground = true;
         if (machineMatch && battleScreenVisible) queueComputerTurn();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            getWindow().getDecorView().postDelayed(() -> {
+                if (!isDestroyed() && hasWindowFocus()) HceComputerPlayer.startCalibration(settings);
+            }, 300);
+        }
     }
 
     @Override protected void onStop() {

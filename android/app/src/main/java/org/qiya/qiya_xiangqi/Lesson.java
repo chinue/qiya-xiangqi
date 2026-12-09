@@ -69,12 +69,12 @@ final class Lesson {
     static final Lesson[] BEGINNER = {
         new Lesson("馬走日", 'N', new VoiceCopy("让紅馬跳到紅兵后面。", "让红马跳到红兵后面。"),
                 "4k4/9/9/9/9/4P4/P8/9/9/1N2K4 w", Xiangqi.cell(1, 9), Xiangqi.cell(0, 7)),
-        new Lesson("車走直", 'R', new VoiceCopy("让紅車沿直线吃掉黑卒。", "让红居沿直线吃掉黑卒。"),
+        new Lesson("車走直", 'R', new VoiceCopy("让紅車沿直线吃掉黑卒。", "让红驹沿直线吃掉黑卒。"),
                 "4k4/9/9/p8/9/4P4/9/9/9/R3K4 w", Xiangqi.cell(0, 9), Xiangqi.cell(0, 3)),
         new Lesson("炮打隔", 'C', new VoiceCopy("跳过紅兵，让紅炮吃掉黑卒。", "跳过红兵，让红炮吃掉黑卒。"),
                 "4k4/9/1p7/9/9/4P4/1P7/1C7/9/4K4 w", Xiangqi.cell(1, 7), Xiangqi.cell(1, 2)),
         new Lesson("隔將", 'K', new VoiceCopy("紅帥被将军了。把紅車移到紅帥前面。",
-                "红帅被将军了。把红居移到红帅前面。"),
+                "红帅被将军了。把红驹移到红帅前面。"),
                 "3k5/9/4r4/9/9/9/9/9/5R3/4K4 w", Xiangqi.cell(5, 8), Xiangqi.cell(4, 8))
     };
 }

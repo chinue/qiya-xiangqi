@@ -12,6 +12,23 @@ final class VoiceCopy {
 
     static String side(boolean red) { return red ? "红" : "黑"; }
 
+    static String forSynthesis(String text) {
+        // Normalize only the text sent to the speech engine, including free-form course prompts.
+        return text.replace('紅', '红').replace('帥', '帅').replace('馬', '马').replace('將', '将')
+                .replace('車', '驹').replace('车', '驹')
+                .replace("红相", "红象").replace("黑卒", "黑族")
+                .replace("重炮", "崇炮").replace("重摆", "崇摆").replace("重来", "崇来")
+                .replace("重复", "崇复").replace("重新", "崇新")
+                .replace("长将", "常江").replace("长捉", "常捉")
+                .replace("应将", "映江").replace("应手", "映手").replace("来将", "来江")
+                .replace("避将", "避江").replace("隔将", "隔江").replace("吃将", "吃江")
+                .replace("抽将", "抽江").replace("连将", "连江").replace("白脸将", "白脸江")
+                .replace("将帅", "江帅").replace("将死", "江死").replace("将判负", "会判负")
+                .replace("塞相眼", "腮象眼").replace("塞象眼", "腮象眼").replace("塞眼", "腮眼")
+                .replace("变着", "变招").replace("一着", "一招").replace("着法", "招法")
+                .replace("当炮架", "做炮架").replace("判和", "判为平局");
+    }
+
     static String piece(char piece) {
         switch (piece) {
             case 'K': return "帥";
@@ -33,9 +50,11 @@ final class VoiceCopy {
 
     static String spokenPieceName(char piece) {
         switch (piece) {
-            case 'r': case 'R': return "居";
+            case 'r': case 'R': return "驹";
             case 'k': return "江";
             case 'K': return "帅";
+            case 'B': return "象";
+            case 'p': return "族";
             case 'n': case 'N': return "马";
             default: return piece(piece);
         }

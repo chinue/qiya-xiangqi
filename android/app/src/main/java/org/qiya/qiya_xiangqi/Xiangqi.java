@@ -285,7 +285,11 @@ final class Xiangqi {
         boolean followsMovement(int from, int to) { return movementError(from, to) == Error.OK; }
 
         int[] candidateSquares(int from) {
-            return CANDIDATES[KINDS.indexOf(Character.toLowerCase(at(from)))][from];
+            return candidateSquares(at(from), from);
+        }
+
+        static int[] candidateSquares(char piece, int from) {
+            return CANDIDATES[KINDS.indexOf(Character.toLowerCase(piece))][from];
         }
 
         List<Integer> destinations(int from) {

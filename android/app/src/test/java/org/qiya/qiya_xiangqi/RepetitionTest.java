@@ -14,7 +14,15 @@ public class RepetitionTest {
         assertEquals(Xiangqi.Outcome.PLAYING, game.outcome());
         assertEquals(Repetition.Attack.CHECK, game.ruling().attack);
         assertTrue(game.ruling().offenderRed);
-        int[] choice = new ComputerPlayer().choose(game.searchHistory(game.plyCount()), 0, () -> false);
+        Xiangqi.Position[] history = game.searchHistory(game.plyCount());
+        int[] allowed = HceComputerPlayer.legalMoves(game.position(), history);
+        assertTrue(allowed.length > 0);
+        assertTrue(java.util.Arrays.binarySearch(allowed, left * Xiangqi.CELLS + right) < 0);
+        assertArrayEquals(new int[]{
+                left * Xiangqi.CELLS + right, kingRight * Xiangqi.CELLS + kingLeft,
+                right * Xiangqi.CELLS + left, kingLeft * Xiangqi.CELLS + kingRight
+        }, HceComputerPlayer.previousMoves(game, game.plyCount(), history));
+        int[] choice = new ComputerPlayer().choose(history, 0, () -> false);
         assertNotNull(choice);
         assertFalse(choice[0] == left && choice[1] == right);
         loop(game, left, right, kingRight, kingLeft);

@@ -7,6 +7,7 @@
 | Android Gradle Wrapper、Android Gradle Plugin | Apache-2.0。[Gradle](https://github.com/gradle/gradle) · [Android Gradle Plugin](https://developer.android.com/build/releases/gradle-plugin) |
 | JUnit 4.13.2 与 Hamcrest Core 1.3 | 仅用于本地单元测试，许可分别为 EPL-1.0 和 BSD-3-Clause。[JUnit](https://github.com/junit-team/junit4/tree/r4.13.2) · [Hamcrest](https://github.com/hamcrest/JavaHamcrest/tree/hamcrest-java-1.3) |
 | 霞鹜文楷 TC v1.530 Medium | 来源字体采用 SIL OFL 1.1，版权归 2022–2026 LXGW WenKai Project Authors。应用使用由该字体渲染的「將軍」「絕殺」「吃」PNG 图像。[发布版本](https://github.com/lxgw/LxgwWenKaiTC/releases/tag/v1.530) · [字体许可](https://github.com/lxgw/LxgwWenKaiTC/blob/v1.530/OFL.txt) |
+| Pikafish HCE `088b062` | GPL-3.0-or-later。Android 通过 JNI 调用手工评估版，源码及接入改动见 [Pikafish HCE 源码](android/app/src/main/cpp/pikafish-hce/README.md)。[上游提交](https://github.com/skystarspython/Pikafish-HCE/tree/088b062) · [GPL 许可](android/app/src/main/assets/pikafish-hce/Copying.txt) · [作者名单](android/app/src/main/assets/pikafish-hce/AUTHORS) |
 
 以下五个下载项目已按本机检出的提交评估。主分支 M1 使用本项目的 Java 规则内核。
 

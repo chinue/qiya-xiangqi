@@ -1,13 +1,37 @@
 # 棋芽 Qiya Xiangqi
 
-棋芽是面向儿童与家庭的离线象棋启蒙 App。「初级 · 走法入门」包含随机走法题、100 道分主题练习底题、错题回炉和出口测评。初级测评通过后，可在「中级 · 战术进阶」练习捉双和抽将，共 70 道底题。双人对战、人机对战和摆谱也可从首页进入。
+棋芽是面向儿童与家庭的离线中国象棋 App。从走法、吃子学起，也可以和家人对弈、与电脑练棋，或摆出一个残局来研究。
 
-主分支为原生 Android 工程，使用 Java、Android View、Canvas 和设备 TTS。原 Flutter Android/iOS 实现保存在 `Flutter` 分支。
+## 课程与练习
+
+- **初级 · 走法入门**包含走法、吃子、保子、应將和小杀法。课程以 100 道底题为基础，支持随机换局、提示、错题回炉和出口测评。
+- **中级 · 战术进阶**在通过初级测评后开放，包含捉双和抽將，共 70 道底题。
+- 每个题型默认 10 道，一步和多步各占一半。多步练习默认最多 5 步，可在首页「设置 → 多步练习步数」分别调整。答错的随机题可在「错题回炉」重做原局。
+
+## 对弈与摆谱
+
+- 支持本机双人、人机和双机对战。人机使用 Pikafish HCE 引擎，从一年级到超人类共 18 档棋力。
+- 对弈支持提示、前后回看和中文着法列表。摆谱可编辑棋盘、保存局面并从历史棋谱开局。
+- 棋盘练习与对弈可使用系统中文语音，语速从首页设置调整。棋谱、学习进度和设置保存在本机。
+
+## 安装
+
+原生发布包支持 ARM64 设备，最低 Android 7.0（API 24）。安装包命名为 `qiya-v<版本号>.apk`，本地构建会输出到 `bin/`。语音播报使用设备安装的中文离线音色。
 
 ## 构建与验证
 
-用 Android Studio 打开 `android/`，或使用 [Gradle 命令](BUILDING.md)。验收记录见[测试用例](docs/test_cases.md)。
+`main` 分支使用原生 Android、Java、Android View 和 Canvas。原 Flutter Android/iOS 实现保存在 `Flutter` 分支。
 
-功能或范围有变化时，同步更新[设计文档](docs/xiangqi_family_app_design.md)。
+用 Android Studio 打开 `android/`，也可在仓库根目录使用 PowerShell 构建。
+
+```powershell
+Set-Location android
+.\gradlew.bat :app:testReleaseUnitTest :app:assembleRelease
+Set-Location ..
+```
+
+详细环境和安装命令见 [构建指南](BUILDING.md)，验证记录见 [测试用例](docs/test_cases.md)。
+
+课程与交互说明见 [设计文档](docs/xiangqi_family_app_design.md)。功能或范围有变化时，同步更新设计和验收记录。
 
 棋芽采用 GPL-3.0-or-later。参见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 和[第三方说明](THIRD_PARTY_NOTICES.md)。

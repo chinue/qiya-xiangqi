@@ -31,8 +31,16 @@ abstract class PracticeSequence {
         this.instruction = instruction;
     }
 
-    abstract Reply reply(Xiangqi.Position afterRed, int from, int to, int used);
+    abstract Reply reply(Xiangqi.Position beforeRed, Xiangqi.Position afterRed, int from, int to, int used);
     abstract int[] hint(Xiangqi.Position position, int piece, int used);
+
+    Reply reply(Xiangqi.Position beforeRed, Xiangqi.Position afterRed, int from, int to, int used, long[] history) {
+        return reply(beforeRed, afterRed, from, to, used);
+    }
+
+    int[] hint(Xiangqi.Position position, int piece, int used, long[] history) {
+        return hint(position, piece, used);
+    }
 
     static Reply finish(Result result, String feedback) { return new Reply(result, -1, -1, feedback); }
 
@@ -43,13 +51,15 @@ abstract class PracticeSequence {
         int used;
         boolean finished;
         int replyFrom = -1, replyTo = -1;
+        private final long[] history = new long[limit];
 
         Reply play(int from, int to) {
             Xiangqi.Position afterRed = position.play(from, to);
             if (afterRed == null) throw new IllegalArgumentException("Illegal practice move");
+            history[used] = position.searchKey;
             used++;
             if (runner >= 0) runner = to;
-            Reply reply = reply(afterRed, from, to, used);
+            Reply reply = reply(position, afterRed, from, to, used, history);
             replyFrom = reply.from;
             replyTo = reply.to;
             beforeReply = replyFrom >= 0 ? afterRed : null;
@@ -59,6 +69,6 @@ abstract class PracticeSequence {
             return reply;
         }
 
-        int[] hint() { return PracticeSequence.this.hint(position, runner, used); }
+        int[] hint() { return PracticeSequence.this.hint(position, runner, used, history); }
     }
 }

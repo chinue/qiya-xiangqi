@@ -47,12 +47,7 @@ final class MateExercises {
         Pattern pattern = Pattern.of(group);
         Lesson repeated = null;
         for (int attempt = 0; attempt < 160; attempt++) {
-            Setup setup;
-            switch (pattern) {
-                case DOUBLE_CANNON: setup = cannons(random); break;
-                case DOUBLE_ROOK: setup = rooks(random); break;
-                default: setup = facing(random); break;
-            }
+            Setup setup = arrange(pattern, random);
             if (setup == null || !setup.valid(pattern)) continue;
             addCompanions(setup, pattern, random);
             Lesson seed = group.templates.get(random.nextInt(group.templates.size()));
@@ -72,6 +67,20 @@ final class MateExercises {
             if (fallback.accepts(Xiangqi.Position.fromFen(fallback.fen), fallback.from, fallback.to)) return fallback;
         }
         throw new IllegalStateException("No new mating exercise for " + group.title);
+    }
+
+    static Xiangqi.Position sampleTerminal(Pattern pattern, Random random) {
+        Setup setup = arrange(pattern, random);
+        if (setup == null) return null;
+        return setup.position().play(setup.from, setup.to);
+    }
+
+    private static Setup arrange(Pattern pattern, Random random) {
+        switch (pattern) {
+            case DOUBLE_CANNON: return cannons(random);
+            case DOUBLE_ROOK: return rooks(random);
+            default: return facing(random);
+        }
     }
 
     private static Lesson withPattern(Lesson seed, String fen, int from, int to, Pattern pattern) {
@@ -140,6 +149,7 @@ final class MateExercises {
 
     private static boolean block(Setup setup, int x, int y, Random random) {
         int at = cell(x, y);
+        if (random.nextInt(5) != 0 && (setup.put('a', at) || setup.put('b', at))) return true;
         int offset = random.nextInt(BLOCKERS.length());
         for (int i = 0; i < BLOCKERS.length(); i++) {
             if (setup.put(BLOCKERS.charAt((offset + i) % BLOCKERS.length()), at)) return true;
@@ -223,7 +233,7 @@ final class MateExercises {
         return screen;
     }
 
-    private static char[] copy(Xiangqi.Position position) {
+    static char[] copy(Xiangqi.Position position) {
         char[] pieces = new char[Xiangqi.CELLS];
         for (int at = 0; at < pieces.length; at++) pieces[at] = position.at(at);
         return pieces;

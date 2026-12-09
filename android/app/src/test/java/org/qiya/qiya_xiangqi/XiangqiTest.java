@@ -111,7 +111,7 @@ public class XiangqiTest {
 
     @Test public void voiceOverridesKeepTheDisplayedCharacters() {
         assertTrue(VoiceCopy.select('R').display.contains("紅車"));
-        assertTrue(VoiceCopy.select('R').speech.contains("红居"));
+        assertTrue(VoiceCopy.select('R').speech.contains("红驹"));
         assertTrue(VoiceCopy.select('N').speech.contains("红马"));
         assertTrue(VoiceCopy.select('c').speech.contains("黑炮"));
         assertTrue(VoiceCopy.select('k').display.contains("黑將"));

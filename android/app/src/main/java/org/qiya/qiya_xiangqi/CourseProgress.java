@@ -10,14 +10,71 @@ import java.util.Map;
 import java.util.Set;
 
 final class CourseProgress {
-    static final int DEFAULT_DRILL_TARGET = 5;
+    static final int DEFAULT_DRILL_TARGET = 10;
     static final int MAX_DRILL_TARGET = 99;
+    static final int DEFAULT_MULTI_STEPS = 5;
+    enum MultiStep {
+        MOVEMENT("走法", "multi-movement-steps", RoutePuzzle.MAX_STEPS),
+        CAPTURE("吃子", "multi-capture-steps", 9),
+        PROTECTION("保子", "multi-protection-steps", 9),
+        MATE("杀法", "multi-mate-steps", 5),
+        ESCAPE("应將", "multi-escape-steps", 5),
+        FORK("捉双", "multi-fork-steps", 5),
+        DISCOVERY("抽將", "multi-discovery-steps", 5);
+
+        final String label, key;
+        final int maximum;
+
+        MultiStep(String label, String key, int maximum) {
+            this.label = label;
+            this.key = key;
+            this.maximum = maximum;
+        }
+
+        static MultiStep forTopic(BeginnerCourse.Topic topic) {
+            return switch (topic) {
+                case MOVES -> MOVEMENT;
+                case PROTECTION -> PROTECTION;
+                case SAFE_CAPTURES -> CAPTURE;
+                case MATES -> MATE;
+                case ESCAPES -> ESCAPE;
+                case FORKS -> FORK;
+                case DISCOVERIES -> DISCOVERY;
+                default -> throw new IllegalArgumentException("Not a stepwise practice: " + topic);
+            };
+        }
+    }
     private static final String DUE = "review:";
     private static final String STAGE = "review-stage:";
     private static final long DAY = 24 * 60 * 60 * 1000L;
     private final SharedPreferences storage;
 
-    CourseProgress(SharedPreferences storage) { this.storage = storage; }
+    CourseProgress(SharedPreferences storage) {
+        this.storage = storage;
+        migrateBoards();
+    }
+
+    private void migrateBoards() {
+        SharedPreferences.Editor update = null;
+        for (Map.Entry<String, ?> entry : storage.getAll().entrySet()) {
+            String key = entry.getKey();
+            if (key.endsWith(":recent") && entry.getValue() instanceof String fen) {
+                String compact = PositionCodec.store(fen);
+                if (!fen.equals(compact)) {
+                    if (update == null) update = storage.edit();
+                    update.putString(key, compact);
+                }
+            } else if (key.endsWith(":done") && entry.getValue() instanceof Set<?> values) {
+                Set<String> compact = new HashSet<>();
+                for (Object value : values) compact.add(PositionCodec.store((String) value));
+                if (!compact.equals(values)) {
+                    if (update == null) update = storage.edit();
+                    update.putStringSet(key, compact);
+                }
+            }
+        }
+        if (update != null) update.apply();
+    }
 
     boolean completed(Lesson lesson) { return storage.getBoolean("done:" + lesson.id, false); }
 
@@ -34,11 +91,21 @@ final class CourseProgress {
     }
 
     int groupTarget(PracticeGroup group) {
-        return storage.getInt(group.key + ":target", group.defaultTarget);
+        return storage.getInt(group.key + ":target", DEFAULT_DRILL_TARGET);
     }
 
     void setGroupTarget(PracticeGroup group, int target) {
         setPracticeTarget(group.key, target);
+    }
+
+    int multiSteps(MultiStep practice) {
+        int stored = storage.getInt(practice.key, DEFAULT_MULTI_STEPS);
+        return Math.max(2, Math.min(practice.maximum, stored));
+    }
+
+    void setMultiSteps(MultiStep practice, int steps) {
+        if (steps < 2 || steps > practice.maximum) throw new IllegalArgumentException("Invalid practice steps");
+        storage.edit().putInt(practice.key, steps).apply();
     }
 
     private void setPracticeTarget(String key, int target) {
@@ -46,41 +113,87 @@ final class CourseProgress {
         storage.edit().putInt(key + ":target", target).apply();
     }
 
-    private Set<String> solvedBoards(String key) {
+    private Set<String> storedBoards(String key) {
         return storage.getStringSet(key + ":done", Collections.emptySet());
     }
 
-    Set<String> drillExclusions(MovementDrill drill) { return new HashSet<>(solvedBoards(drillKey(drill))); }
+    private Set<String> solvedBoards(String key) {
+        Set<String> boards = new HashSet<>();
+        for (String stored : storedBoards(key)) {
+            try {
+                boards.add(PositionCodec.restoreFen(stored));
+            } catch (IllegalArgumentException ignored) {
+                // A corrupt board cannot be used as an exclusion.
+            }
+        }
+        return boards;
+    }
+
+    Set<String> drillExclusions(MovementDrill drill, BeginnerCourse course) {
+        Set<String> boards = singleDrillBoards(drill, course);
+        boards.addAll(solvedBoards(modeKey(drillKey(drill), true)));
+        return boards;
+    }
 
     Set<String> groupExclusions(PracticeGroup group) {
-        Set<String> boards = new HashSet<>(solvedBoards(group.key));
+        Set<String> boards = singleGroupBoards(group);
+        if (group.stepwise()) boards.addAll(solvedBoards(modeKey(group.key, true)));
+        return boards;
+    }
+
+    private Set<String> singleGroupBoards(PracticeGroup group) {
+        Set<String> boards = solvedBoards(group.key);
         for (Lesson lesson : group.templates) if (completed(lesson)) boards.add(lesson.fen);
         return boards;
     }
 
     int groupCompleted(PracticeGroup group) {
-        return Math.min(groupExclusions(group).size(), groupTarget(group));
+        if (!group.stepwise()) return Math.min(singleGroupBoards(group).size(), groupTarget(group));
+        return groupCompleted(group, false) + groupCompleted(group, true);
+    }
+
+    int groupCompleted(PracticeGroup group, boolean multi) {
+        Set<String> boards = multi ? solvedBoards(modeKey(group.key, true)) : singleGroupBoards(group);
+        return Math.min(boards.size(), modeTarget(groupTarget(group), multi));
     }
 
     int drillCompleted(MovementDrill drill, BeginnerCourse course) {
-        int count = solvedBoards(drillKey(drill)).size();
+        return drillCompleted(drill, course, false) + drillCompleted(drill, course, true);
+    }
+
+    int drillCompleted(MovementDrill drill, BeginnerCourse course, boolean multi) {
+        Set<String> boards = multi ? solvedBoards(modeKey(drillKey(drill), true)) : singleDrillBoards(drill, course);
+        return Math.min(boards.size(), modeTarget(drillTarget(drill), multi));
+    }
+
+    private Set<String> singleDrillBoards(MovementDrill drill, BeginnerCourse course) {
+        Set<String> boards = solvedBoards(drillKey(drill));
         for (Lesson lesson : course.group(BeginnerCourse.Topic.MOVES)) {
-            if (lesson.iconPiece == drill.piece && completed(lesson)) count++;
+            if (lesson.iconPiece == drill.piece && completed(lesson)) boards.add(lesson.fen);
         }
-        return Math.min(count, drillTarget(drill));
+        return boards;
     }
 
-    void solveDrill(MovementDrill drill, String fen) {
-        solveBoard(drillKey(drill), fen);
+    static int modeTarget(int total, boolean multi) {
+        return multi ? total / 2 : (total + 1) / 2;
     }
 
-    void solveGroup(PracticeGroup group, String fen) {
-        if (!groupExclusions(group).contains(fen)) solveBoard(group.key, fen);
+    void solveDrill(MovementDrill drill, BeginnerCourse course, String fen, boolean multi) {
+        if (!drillExclusions(drill, course).contains(fen)) solveBoard(modeKey(drillKey(drill), multi), fen);
+    }
+
+    void solveGroup(PracticeGroup group, String fen, boolean multi) {
+        if (!groupExclusions(group).contains(fen)) solveBoard(modeKey(group.key, multi), fen);
+    }
+
+    private static String modeKey(String key, boolean multi) {
+        // Old completed boards have no recorded mode and belong to the one-step allowance.
+        return multi ? key + ":multi" : key;
     }
 
     private void solveBoard(String key, String fen) {
-        Set<String> boards = new HashSet<>(solvedBoards(key));
-        if (boards.size() < MAX_DRILL_TARGET && boards.add(fen)) {
+        Set<String> boards = new HashSet<>(storedBoards(key));
+        if (boards.size() < MAX_DRILL_TARGET && boards.add(PositionCodec.store(fen))) {
             storage.edit().putStringSet(key + ":done", boards).apply();
         }
     }
@@ -89,7 +202,13 @@ final class CourseProgress {
 
     String lastGroupBoard(PracticeGroup group) { return lastBoard(group.key); }
 
-    private String lastBoard(String key) { return storage.getString(key + ":recent", ""); }
+    private String lastBoard(String key) {
+        try {
+            return PositionCodec.restoreFen(storage.getString(key + ":recent", ""));
+        } catch (IllegalArgumentException ignored) {
+            return "";
+        }
+    }
 
     void rememberDrillBoard(MovementDrill drill, String fen) {
         rememberBoard(drillKey(drill), fen);
@@ -100,23 +219,43 @@ final class CourseProgress {
     }
 
     private void rememberBoard(String key, String fen) {
-        storage.edit().putString(key + ":recent", fen).apply();
+        storage.edit().putString(key + ":recent", PositionCodec.store(fen)).apply();
     }
-
-    int drillSteps(MovementDrill drill) { return storage.getInt(drillKey(drill) + ":steps", 1); }
 
     boolean drillCapture(MovementDrill drill) { return storage.getBoolean(drillKey(drill) + ":capture", false); }
 
-    void rememberRouteOptions(MovementDrill drill, boolean capture, int steps) {
-        String key = drillKey(drill);
-        storage.edit().putBoolean(key + ":capture", capture).putInt(key + ":steps", steps).apply();
+    void rememberRouteGoal(MovementDrill drill, boolean capture) {
+        storage.edit().putBoolean(drillKey(drill) + ":capture", capture).apply();
+    }
+
+    void practiceResult(ExerciseReview exercise, boolean success) {
+        String key = exercise.storageKey();
+        if (success) {
+            if (storage.contains(key)) storage.edit().remove(key).apply();
+        } else {
+            storage.edit().putString(key, exercise.stored()).apply();
+        }
+    }
+
+    List<ExerciseReview> practiceReview() {
+        List<ExerciseReview> exercises = new ArrayList<>();
+        for (Map.Entry<String, ?> entry : storage.getAll().entrySet()) {
+            if (!entry.getKey().startsWith("practice-review:") || !(entry.getValue() instanceof String stored)) continue;
+            try {
+                exercises.add(ExerciseReview.restore(stored));
+            } catch (IllegalArgumentException ignored) {
+                // Older or damaged entries must not prevent opening the other exercises.
+            }
+        }
+        exercises.sort((left, right) -> left.key().compareTo(right.key()));
+        return exercises;
     }
 
     void mistake(Lesson lesson) {
         if (lesson.id.isEmpty()) return;
         long now = System.currentTimeMillis();
         if (storage.getLong(DUE + lesson.id, 0) > now && storage.getInt(STAGE + lesson.id, 0) == 0) return;
-        storage.edit().putLong(DUE + lesson.id, now + DAY)
+        storage.edit().putLong(DUE + lesson.id, now)
                 .putInt(STAGE + lesson.id, 0).apply();
     }
 

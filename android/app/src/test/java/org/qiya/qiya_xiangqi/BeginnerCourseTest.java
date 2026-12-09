@@ -42,8 +42,8 @@ public class BeginnerCourseTest {
 
     @Test public void tacticalTopicsAreOnlyInTheIntermediateCourse() {
         BeginnerCourse course = new BeginnerCourse();
-        assertEquals(List.of(BeginnerCourse.Topic.MOVES, BeginnerCourse.Topic.PROTECTION,
-                BeginnerCourse.Topic.SAFE_CAPTURES, BeginnerCourse.Topic.CAPTURES,
+        assertEquals(List.of(BeginnerCourse.Topic.MOVES, BeginnerCourse.Topic.SAFE_CAPTURES,
+                BeginnerCourse.Topic.PROTECTION, BeginnerCourse.Topic.CAPTURES,
                 BeginnerCourse.Topic.ESCAPES, BeginnerCourse.Topic.MATES), BeginnerCourse.topics(false));
         assertEquals(List.of(BeginnerCourse.Topic.FORKS, BeginnerCourse.Topic.DISCOVERIES), BeginnerCourse.topics(true));
         Lesson fork = course.group(BeginnerCourse.Topic.FORKS).get(0);

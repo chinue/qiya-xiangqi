@@ -252,7 +252,8 @@ final class RoutePuzzle {
         exclusions.add(previousFen);
         if (!capture && limit == 2 && random.nextInt(4) == 0) {
             RoutePuzzle shortcut = captureShortcut(piece, random.nextBoolean());
-            if (shortcut != null && !exclusions.contains(shortcut.initialFen())) return shortcut;
+            if (shortcut != null && !exclusions.contains(shortcut.initialFen()) &&
+                    shortcut.forcedSteps(shortcut.start, shortcut.defender, limit) == limit) return shortcut;
         }
         RoutePuzzle generated = search(piece, capture, limit, random, exclusions);
         if (piece == 'N' && (generated == null || generated.forcedSteps(generated.start, generated.defender, limit) < limit)) {
@@ -321,7 +322,7 @@ final class RoutePuzzle {
 
     private static RoutePuzzle search(char piece, boolean capture, int limit, Random random, Set<String> exclusions) {
         RoutePuzzle best = null;
-        int bestDistance = 0;
+        int bestDistance = Math.min(2, limit) - 1;
         for (int layout = 0; layout < (piece == 'N' ? 96 : 48); layout++) {
             char[] fixed = scenery(piece, limit, random);
             int goal = routeGoal(fixed, piece, capture, random);
@@ -351,10 +352,11 @@ final class RoutePuzzle {
     private static RoutePuzzle verifiedFallback(char piece, boolean capture, int limit, String previousFen) {
         for (int file = 0; file <= 6; file++) {
             char[] board = new char[Xiangqi.CELLS];
-            board[Xiangqi.cell(4, 9)] = 'K';
+            if (piece != 'K') board[Xiangqi.cell(4, 9)] = 'K';
             board[Xiangqi.cell(3, 0)] = 'k';
             int from = Xiangqi.cell(file, 8);
             int goal = Xiangqi.cell(file + (piece == 'N' ? 1 : 0), 6);
+            if (!PositionEditor.allowed(piece, from) || !PositionEditor.allowed(piece, goal)) continue;
             if (capture) {
                 board[goal] = 'p';
                 if (piece == 'C') board[Xiangqi.cell(file, 7)] = 'N';
@@ -362,10 +364,9 @@ final class RoutePuzzle {
             int guard = limit > 1 ? Xiangqi.cell(8, 5) : NONE;
             RoutePuzzle puzzle = new RoutePuzzle(piece, capture, limit, goal, from, guard, board);
             Xiangqi.Position initial = puzzle.position(from, guard, true);
-            if (initial.hasValidPawns() && !initial.inCheck(true) && !initial.inCheck(false) &&
-                    !initial.fen().equals(previousFen) && puzzle.canForce(from, guard, limit)) {
-                return puzzle;
-            }
+            if (!initial.hasValidPawns() || initial.inCheck(true) || initial.inCheck(false) || initial.fen().equals(previousFen)) continue;
+            int distance = puzzle.forcedSteps(from, guard, limit);
+            if (distance >= Math.min(2, limit) && distance <= limit) return puzzle;
         }
         throw new IllegalStateException("No playable practice position");
     }

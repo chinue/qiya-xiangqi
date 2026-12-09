@@ -5,13 +5,36 @@ plugins {
 android {
     namespace 'org.qiya.qiya_xiangqi'
     compileSdk 36
+    ndkVersion '28.2.13676358'
 
     defaultConfig {
         applicationId 'org.qiya.qiya_xiangqi'
         minSdk 24
         targetSdk 36
-        versionCode 39
-        versionName '0.5.16'
+        versionCode 59
+        versionName '0.5.36'
+        resValue 'string', 'release_date', '2026-12-09'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     compileOptions {
@@ -28,7 +51,7 @@ android {
             signingConfig signingConfigs.debug
             minifyEnabled true
             shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }

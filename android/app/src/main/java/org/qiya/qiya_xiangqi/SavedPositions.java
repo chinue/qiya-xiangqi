@@ -25,6 +25,7 @@ final class SavedPositions {
     }
 
     private final SharedPreferences preferences;
+    private boolean checkedFormat;
 
     SavedPositions(SharedPreferences preferences) { this.preferences = preferences; }
 
@@ -35,8 +36,8 @@ final class SavedPositions {
         for (int index = 0; index < stored.length(); index++) {
             JSONObject entry = stored.optJSONObject(index);
             if (entry == null) continue;
-            String fen = entry.optString("fen");
             try {
+                String fen = PositionCodec.restoreFen(entry.optString("fen"));
                 Xiangqi.Position.fromFen(fen);
                 entries.add(new Entry(entry.optString("name"), fen, index, snapshot));
             } catch (IllegalArgumentException ignored) {
@@ -50,7 +51,14 @@ final class SavedPositions {
         String snapshot = storedPositions();
         JSONArray records = read(snapshot);
         int index = findName(records, name, -1);
-        return index < 0 ? null : new Entry(name, records.optJSONObject(index).optString("fen"), index, snapshot);
+        if (index < 0) return null;
+        String fen = records.optJSONObject(index).optString("fen");
+        try {
+            fen = PositionCodec.restoreFen(fen);
+        } catch (IllegalArgumentException ignored) {
+            // A damaged record can still be overwritten by name.
+        }
+        return new Entry(name, fen, index, snapshot);
     }
 
     private int findName(JSONArray records, String name, int excludedIndex) {
@@ -66,7 +74,7 @@ final class SavedPositions {
         if (findName(previous, name, -1) >= 0) return false;
         JSONArray updated = new JSONArray();
         try {
-            updated.put(new JSONObject().put("name", name).put("fen", fen));
+            updated.put(new JSONObject().put("name", name).put("fen", PositionCodec.store(fen)));
         } catch (JSONException malformed) {
             return false;
         }
@@ -84,7 +92,7 @@ final class SavedPositions {
         if (!current.equals(entry.snapshot)) return false;
         JSONArray records = read(current);
         JSONObject record = records.optJSONObject(entry.index);
-        return record != null && setField(records, record, "fen", fen);
+        return record != null && setField(records, record, "fen", PositionCodec.store(fen));
     }
 
     boolean rename(Entry entry, String name) { return update(entry, name); }
@@ -119,7 +127,28 @@ final class SavedPositions {
         return preferences.edit().putString("positions", records.toString()).commit();
     }
 
-    private String storedPositions() { return preferences.getString("positions", "[]"); }
+    private synchronized String storedPositions() {
+        String original = preferences.getString("positions", "[]");
+        if (checkedFormat) return original;
+        checkedFormat = true;
+        JSONArray records = read(original);
+        boolean changed = false;
+        try {
+            for (int i = 0; i < records.length(); i++) {
+                JSONObject entry = records.optJSONObject(i);
+                if (entry == null) continue;
+                String old = entry.optString("fen");
+                String compact = PositionCodec.store(old);
+                if (!compact.equals(old)) {
+                    entry.put("fen", compact);
+                    changed = true;
+                }
+            }
+        } catch (JSONException ignored) {
+            return original;
+        }
+        return changed && write(records) ? records.toString() : original;
+    }
 
     private JSONArray read(String stored) {
         try {

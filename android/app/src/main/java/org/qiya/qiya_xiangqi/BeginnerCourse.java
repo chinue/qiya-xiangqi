@@ -11,7 +11,7 @@ final class BeginnerCourse {
     static final String LEVEL = "beginner";
 
     enum Topic {
-        MOVES("走法", 'N'), PROTECTION("保子", (char) 0), SAFE_CAPTURES("吃子", (char) 0),
+        MOVES("走法", 'N'), SAFE_CAPTURES("吃子", (char) 0), PROTECTION("保子", (char) 0),
         CAPTURES("保子/生根", 'C'), ESCAPES("应將", 'K'), MATES("小杀法", 'R'),
         FORKS("捉双", (char) 0), DISCOVERIES("抽將", (char) 0);
 
@@ -77,7 +77,7 @@ final class BeginnerCourse {
     }
 
     private void moves() {
-        moveSet("車走直", 'R', "車沿直线走。", "居沿直线走。",
+        moveSet("車走直", 'R', "車沿直线走。", "驹沿直线走。",
                 "Ra8>a5", "Rc8>g8", "Rh6>h3", "Rg7>d7", "Rb3>b6");
         moveSet("馬走日", 'N', "馬走日，先看馬腿。", "马走日，先看马腿。",
                 "Nb9>a7", "Nb6>d7 Cb5", "Nh7>f6 Ch6", "Nd6>e8 Pc6", "Ng5>e4 Pg6");
@@ -101,7 +101,7 @@ final class BeginnerCourse {
     }
 
     private void captures() {
-        captureSet("車走直", 'R', "用紅車吃子，别让它马上被吃。", "用红居吃子，别让它马上被吃。",
+        captureSet("車走直", 'R', "用紅車吃子，别让它马上被吃。", "用红驹吃子，别让它马上被吃。",
                 "Ra7>a4 pa4 rb7 cb4", "Rb8>f8 pf8 Pe6 nc6", "Rh8>h5 ph5 ri8 pg8",
                 "Rg7>g4 pg4 nh5 ph7", "Rc7>c4 pc4 pb7 nb5");
         captureSet("馬吃子", 'N', "用紅馬吃子，先看馬腿。", "用红马吃子，先看马腿。",
@@ -113,7 +113,7 @@ final class BeginnerCourse {
         captureSet("过河兵吃子", 'P', "用过河的紅兵吃子，过河可以横走。", "用过河的红兵吃子，过河可以横走。",
                 "Pb4>c4 pc4", "Pg4>f4 cf4", "Pd3>c3 pc3", "Pf3>g3 pg3", "Pb2>b1 cb1");
         captureSet("先看对手", 'R', "用紅車吃安全的棋子。另一枚可能有保护。",
-                "用红居吃安全的棋子。另一枚可能有保护。",
+                "用红驹吃安全的棋子。另一枚可能有保护。",
                 "Ra7>a4 pa4 pb7 rb5", "Rb8>f8 pf8 pb6 rb4", "Rh7>h4 ch4 pg7 rg5",
                 "Rg7>g4 pg4 ph7 rh5", "Rc7>c4 pc4 pb7 rb5");
         captureSet("炮吃子再看一步", 'C', "用紅炮隔子吃，先看对手接下来能不能回吃。",
@@ -145,7 +145,7 @@ final class BeginnerCourse {
     private void escapeSet(String title, String prompt, String... layouts) {
         for (String layout : layouts) {
             add(Topic.ESCAPES, title, 'K',
-                    new VoiceCopy(prompt + "走到星星处。", prompt.replace("紅車", "红居")
+                    new VoiceCopy(prompt + "走到星星处。", prompt.replace("紅車", "红驹")
                             .replace("紅帥", "红帅") + "走到星星处。"),
                     Lesson.Goal.MOVE, layout);
         }
@@ -167,7 +167,7 @@ final class BeginnerCourse {
     private void mateSet(String title, String idea, String... layouts) {
         for (String layout : layouts) {
             add(Topic.MATES, title, title.equals("重炮") ? 'C' : 'R',
-                    new VoiceCopy(idea, idea.replace("車", "居").replace("紅帥", "红帅")),
+                    new VoiceCopy(idea, idea.replace("車", "驹").replace("紅帥", "红帅")),
                     Lesson.Goal.MATE, layout);
         }
     }
