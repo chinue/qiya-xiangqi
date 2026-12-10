@@ -9,6 +9,7 @@ final class MateSequence extends PracticeSequence {
     final MateExercises.Pattern pattern;
     final char checker;
     final boolean continuous;
+    final boolean screenLesson;
     private final List<Map<Long, Boolean>> memo = new ArrayList<>();
     private final Map<SearchDepth, Boolean> openMemo = new HashMap<>();
     private int[] openingHint;
@@ -17,15 +18,22 @@ final class MateSequence extends PracticeSequence {
 
     MateSequence(Xiangqi.Position opening, int limit, MateExercises.Pattern pattern, char checker,
             boolean continuous, String instruction) {
+        this(opening, limit, pattern, checker, continuous, instruction, false);
+    }
+
+    MateSequence(Xiangqi.Position opening, int limit, MateExercises.Pattern pattern, char checker,
+                 boolean continuous, String instruction, boolean screenLesson) {
         super(opening, limit, -1, -1, instruction);
         this.pattern = pattern;
         this.checker = checker;
         this.continuous = continuous;
+        this.screenLesson = screenLesson;
         for (int i = 0; i <= limit; i++) memo.add(new HashMap<>());
     }
 
     boolean isMate(Xiangqi.Position after) {
         if (!after.inCheck(false) || after.hasLegalMove() || !pattern.matches(after)) return false;
+        if (screenLesson && MateExercises.cannonInterposer(after) == 0) return false;
         if (checker == 0) return true;
         for (int at = 0; at < Xiangqi.CELLS; at++) {
             if (after.at(at) == checker && after.givesCheckFrom(at, true)) return true;
@@ -113,7 +121,14 @@ final class MateSequence extends PracticeSequence {
     }
 
     @Override Reply reply(Xiangqi.Position before, Xiangqi.Position after, int from, int to, int used) {
-        if (used <= limit && !after.hasLegalMove()) return finish(Result.SUCCESS, "完成了这题的绝杀。");
+        if (used <= limit && !after.hasLegalMove()) {
+            if (screenLesson && after.inCheck(false)) {
+                char blocker = MateExercises.cannonInterposer(after);
+                if (blocker != 0) return finish(Result.SUCCESS, "完成了这题的绝杀。黑方垫" +
+                        VoiceCopy.piece(blocker) + "能挡住单炮。重炮的前炮能借它作炮架，继续将军。");
+            }
+            return finish(Result.SUCCESS, "完成了这题的绝杀。");
+        }
         if (used >= limit) return finish(Result.FAILED, "这次没在限步内完成绝杀，请重来。");
         int[] defense = chooseDefense(after, limit - used);
         if (!after.play(defense[0], defense[1]).hasLegalMove()) {
@@ -163,12 +178,19 @@ final class MateSequence extends PracticeSequence {
 
     boolean hasImmediateWin() { return find(opening, 1, true) != null; }
 
+    MateSequence withOpeningHint(int from, int to) {
+        openingHint = new int[]{from, to};
+        return this;
+    }
+
+    int[] openingHint() { return openingHint == null ? null : openingHint.clone(); }
+
     @Override int[] hint(Xiangqi.Position position, int piece, int used) {
         if (used == 0 && openingHint != null) return openingHint.clone();
         int remaining = limit - used;
         for (boolean open : new boolean[]{false, true}) {
-            validationPositions = 3500;
-            validationDeadline = System.nanoTime() + 20_000_000L;
+            validationPositions = screenLesson ? 12_000 : 3500;
+            validationDeadline = System.nanoTime() + (screenLesson ? 50_000_000L : 20_000_000L);
             try {
                 int[] move = find(position, remaining, open);
                 if (move != null) return move;

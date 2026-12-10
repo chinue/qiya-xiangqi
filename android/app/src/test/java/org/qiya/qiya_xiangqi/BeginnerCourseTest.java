@@ -68,7 +68,7 @@ public class BeginnerCourseTest {
     }
 
     @Test public void shortGameNeedsTwelveCorrectAnswersAndRejectsConsecutiveFreeLosses() {
-        ShortGame game = new ShortGame();
+        ShortGame game = new ShortGame(0);
         assertFalse(game.qualifies(15, 15));
         game.recordPlayerTurn();
         assertFalse(game.qualifies(11, 15));
@@ -81,5 +81,65 @@ public class BeginnerCourseTest {
         game.recordPlayerTurn();
         game.recordReply(exposed, from, to, to);
         assertFalse(game.qualifies(15, 15));
+    }
+
+    @Test public void shortGameOpeningsCycleThroughBalancedPositions() {
+        Set<String> openings = new HashSet<>();
+        int fewestMoves = Integer.MAX_VALUE;
+        int mostMoves = 0;
+        for (int opening = 0; opening < 4; opening++) {
+            String fen = new ShortGame(opening).openingFen;
+            assertTrue(openings.add(fen));
+            assertEquals(fen, new ShortGame(opening + 4).openingFen);
+            Xiangqi.Position start = Xiangqi.Position.fromFen(fen);
+            assertTrue(start.redTurn);
+            for (int square = 0; square < Xiangqi.CELLS; square++) {
+                char piece = start.at(square);
+                if (piece == 0) continue;
+                char opposite = start.at(Xiangqi.CELLS - 1 - square);
+                assertEquals(Character.toLowerCase(piece), Character.toLowerCase(opposite));
+                assertNotEquals(Xiangqi.isRed(piece), Xiangqi.isRed(opposite));
+            }
+            for (boolean red : new boolean[]{true, false}) {
+                Xiangqi.Position position = start.withTurn(red);
+                assertFalse(position.inCheck(red));
+                assertNull(PracticeExchange.bestCapture(position));
+                int[] legal = HceComputerPlayer.legalMoves(position, new Xiangqi.Position[]{position});
+                assertTrue(legal.length > 0);
+                for (int move : legal) {
+                    assertTrue(position.play(move / Xiangqi.CELLS, move % Xiangqi.CELLS).hasLegalMove());
+                }
+                fewestMoves = Math.min(fewestMoves, legal.length);
+                mostMoves = Math.max(mostMoves, legal.length);
+            }
+        }
+        assertTrue("Similar number of opening choices", mostMoves - fewestMoves <= 8);
+    }
+
+    @Test public void shortGameReplyIsStableAndTakesAFreePiece() {
+        Xiangqi.Position quiet = Xiangqi.Position.fromFen(new ShortGame(0).openingFen).withTurn(false);
+        int[] expected = new ShortGame(0).reply(quiet, -1);
+        assertNotNull(expected);
+        assertNotNull(quiet.play(expected[0], expected[1]));
+        Xiangqi.Position gift = Xiangqi.Position.fromFen("3k5/9/9/r8/9/P8/9/9/9/4K4 b");
+        int target = Xiangqi.cell(0, 5);
+        for (int trial = 0; trial < 8; trial++) {
+            ShortGame game = new ShortGame(trial);
+            assertArrayEquals(expected, game.reply(quiet, -1));
+            assertArrayEquals(new int[]{Xiangqi.cell(0, 3), target}, game.reply(gift, target));
+        }
+    }
+
+    @Test public void shortGameTakesOneMoveCheckmateAndStalemate() {
+        ShortGame game = new ShortGame(0);
+        Xiangqi.Position mate = Xiangqi.Position.fromFen("4k4/R8/3a2R2/9/9/9/9/2p6/9/5K3 w");
+        assertArrayEquals(new int[]{Xiangqi.cell(6, 2), Xiangqi.cell(6, 0)}, game.reply(mate, -1));
+        Xiangqi.Position trap = Xiangqi.Position.fromFen("4k4/3R5/4P4/4R4/9/9/9/9/9/4K4 w");
+        int[] move = game.reply(trap, -1);
+        assertNotNull(move);
+        Xiangqi.Position won = trap.play(move[0], move[1]);
+        assertNotNull(won);
+        assertFalse(won.hasLegalMove());
+        assertFalse(won.inCheck(won.redTurn));
     }
 }

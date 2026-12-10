@@ -42,7 +42,14 @@ abstract class PracticeSequence {
         return hint(position, piece, used);
     }
 
+    int runnerAfterMove(int runner, int to, int used) {
+        return runner >= 0 ? to : runner;
+    }
+
     static Reply finish(Result result, String feedback) { return new Reply(result, -1, -1, feedback); }
+
+    record Snapshot(Xiangqi.Position position, Xiangqi.Position beforeReply, int runner, int used,
+                    boolean finished, int replyFrom, int replyTo, long[] history) {}
 
     final class Session {
         Xiangqi.Position position = opening;
@@ -53,12 +60,27 @@ abstract class PracticeSequence {
         int replyFrom = -1, replyTo = -1;
         private final long[] history = new long[limit];
 
+        Snapshot snapshot() {
+            return new Snapshot(position, beforeReply, runner, used, finished, replyFrom, replyTo, history.clone());
+        }
+
+        void restore(Snapshot snapshot) {
+            position = snapshot.position;
+            beforeReply = snapshot.beforeReply;
+            runner = snapshot.runner;
+            used = snapshot.used;
+            finished = snapshot.finished;
+            replyFrom = snapshot.replyFrom;
+            replyTo = snapshot.replyTo;
+            System.arraycopy(snapshot.history, 0, history, 0, history.length);
+        }
+
         Reply play(int from, int to) {
             Xiangqi.Position afterRed = position.play(from, to);
             if (afterRed == null) throw new IllegalArgumentException("Illegal practice move");
             history[used] = position.searchKey;
             used++;
-            if (runner >= 0) runner = to;
+            runner = runnerAfterMove(runner, to, used);
             Reply reply = reply(position, afterRed, from, to, used, history);
             replyFrom = reply.from;
             replyTo = reply.to;

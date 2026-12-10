@@ -17,7 +17,7 @@ final class PatternExercise extends PracticeSequence {
 
     PatternExercise(Xiangqi.Position opening, Lesson lesson, int limit, int[] replies, int[] plan) {
         super(opening, limit, -1, limit == 1 && lesson.goal == Lesson.Goal.MOVE ? lesson.to : -1,
-                limit == 1 ? lesson.prompt.display : replies[0] < 0
+                limit == 1 ? lesson.prompt.display : lesson.goal == Lesson.Goal.ESCAPE_CHECK || replies[0] < 0
                 ? "应对黑方的连续将军。" : "先调整棋子，再找出" + lesson.title + "的走法。");
         this.lesson = lesson;
         this.replies = replies;
@@ -29,14 +29,17 @@ final class PatternExercise extends PracticeSequence {
     }
 
     @Override Reply reply(Xiangqi.Position before, Xiangqi.Position after, int from, int to, int used, long[] history) {
+        if (evasionPractice()) return evasionReply(before, after, to, used, history);
         boolean atGoalStep = used == limit || (used > 1 && lesson.tactic != null);
-        boolean evaded = continuousChecks() && meetsEvasionGoal(before, from, to);
-        if (atGoalStep && (continuousChecks() ? evaded : lesson.accepts(before, from, to))) {
+        if (atGoalStep && lesson.accepts(before, from, to)) {
             return finish(Result.SUCCESS, "走对了！");
         }
         if (used == limit) return finish(Result.FAILED, "还没有完成题目，请重来。");
-        int[] response = new Search(history).response(after, used);
-        if (response == null && evaded) return finish(Result.SUCCESS, "走对了！");
+        int[] response = new Search().response(after, used);
+        if (response == null && lesson.tactic != null) {
+            PracticeExchange.Capture capture = PracticeExchange.bestCapture(after);
+            if (capture != null) return new Reply(Result.FAILED, capture.from(), capture.to(), "黑方吃子了，请重来。");
+        }
         return response == null ? finish(Result.FAILED, "这条路线走不通，请重来。") :
                 new Reply(Result.CONTINUE, response[0], response[1], "黑方已走，继续找下一步。");
     }
@@ -46,21 +49,52 @@ final class PatternExercise extends PracticeSequence {
     }
 
     @Override int[] hint(Xiangqi.Position position, int piece, int used, long[] history) {
-        int[] move = new Search(history).find(position, used);
-        return move == null && continuousChecks() ? evasion(position) : move;
+        if (!evasionPractice()) return new Search().find(position, used);
+        EvasionRules.Move move = EvasionRules.best(position, lesson.title);
+        return move == null ? null : move.squares();
     }
 
-    private boolean continuousChecks() { return limit > 1 && replies[0] < 0; }
+    private boolean evasionPractice() {
+        return opening.inCheck(true) && (lesson.goal == Lesson.Goal.ESCAPE_CHECK || lesson.id.startsWith("beginner-escapes-"));
+    }
 
-    private boolean meetsEvasionGoal(Xiangqi.Position before, int from, int to) {
-        if (!before.inCheck(true)) return false;
-        boolean takesChecker = before.givesCheckFrom(to, false);
-        return switch (lesson.title) {
-            case "吃將" -> takesChecker;
-            case "避將" -> before.at(from) == 'K' && !takesChecker;
-            case "隔將" -> before.at(from) != 'K' && !takesChecker;
-            default -> true;
-        };
+    private Reply evasionReply(Xiangqi.Position before, Xiangqi.Position after, int to, int used, long[] history) {
+        PracticeExchange.Capture capture = PracticeExchange.bestCapture(after);
+        int balance = EvasionRules.balance(before, to, capture);
+        if (!before.inCheck(true) || !EvasionRules.adequate(before, balance)) {
+            return capture == null ? finish(Result.FAILED, "还没有完成题目，请重来。") :
+                    new Reply(Result.FAILED, capture.from(), capture.to(), "黑方可以赢子，请重来。");
+        }
+        if (capture != null) {
+            Xiangqi.Position next = after.play(capture.from(), capture.to());
+            boolean continues = used < limit && renewsCheck(next, history, used);
+            return new Reply(continues ? Result.CONTINUE : Result.SUCCESS, capture.from(), capture.to(),
+                    continues ? "黑方吃子并将军，继续应将。" : "应将成功。");
+        }
+        if (used < limit) {
+            int[] check = nextCheck(after, history, used);
+            if (check != null) return new Reply(Result.CONTINUE, check[0], check[1], "黑方再次将军。");
+        }
+        return finish(Result.SUCCESS, "应将成功。");
+    }
+
+    private static boolean renewsCheck(Xiangqi.Position next, long[] history, int used) {
+        if (!next.inCheck(true) || !next.hasLegalMove()) return false;
+        for (int i = 0; i < used; i++) if (history[i] == next.searchKey) return false;
+        return true;
+    }
+
+    private int[] nextCheck(Xiangqi.Position after, long[] history, int used) {
+        for (int from = 0; from < Xiangqi.CELLS; from++) {
+            if (!after.canSelect(from)) continue;
+            for (int to : after.candidateSquares(from)) {
+                Xiangqi.Position next = after.play(from, to);
+                if (next == null || !renewsCheck(next, history, used)) continue;
+                EvasionRules.Move defense = EvasionRules.best(next, lesson.title);
+                if (defense != null && defense.balance() == 0) return new int[]{from, to};
+            }
+        }
+        return null;
     }
 
     private record SearchKey(long position, int used) {}
@@ -68,18 +102,10 @@ final class PatternExercise extends PracticeSequence {
     private final class Search {
         private final Map<SearchKey, int[]> tried = new HashMap<>();
         private final long deadline = System.nanoTime() + 30_000_000L;
-        private final long[] history;
         private int nodes = 4000;
-
-        Search(long[] history) { this.history = continuousChecks() ? history.clone() : history; }
 
         int[] find(Xiangqi.Position position, int used) {
             if (--nodes < 0 || System.nanoTime() - deadline >= 0) return null;
-            if (continuousChecks()) {
-                for (int i = 0; i < used; i++) if (history[i] == position.searchKey) return null;
-                history[used] = position.searchKey;
-                return search(position, used);
-            }
             SearchKey key = new SearchKey(position.searchKey, used);
             if (tried.containsKey(key)) return tried.get(key);
             int[] result = search(position, used);
@@ -88,7 +114,7 @@ final class PatternExercise extends PracticeSequence {
         }
 
         private int[] search(Xiangqi.Position position, int used) {
-            if (used + 1 == limit) return continuousChecks() ? evasion(position) : finalMove(position, lesson);
+            if (used + 1 == limit) return finalMove(position, lesson);
             if (used > 0 && lesson.tactic != null) {
                 int[] finishing = finalMove(position, lesson);
                 if (finishing != null) return finishing;
@@ -103,41 +129,35 @@ final class PatternExercise extends PracticeSequence {
                 for (int to : position.candidateSquares(from)) {
                     Xiangqi.Position after = position.play(from, to);
                     if (after != null && response(after, used + 1) != null) return new int[]{from, to};
-                    if (nodes < 0 || System.nanoTime() - deadline >= 0) {
-                        return continuousChecks() && used > 0 ? evasion(position) : null;
-                    }
-                }
-            }
-            return continuousChecks() && used > 0 ? evasion(position) : null;
-        }
-
-        int[] response(Xiangqi.Position after, int used) {
-            if (!continuousChecks()) {
-                int from = replies[(used - 1) * 2], to = replies[(used - 1) * 2 + 1];
-                Xiangqi.Position next = after.play(from, to);
-                return next != null && find(next, used) != null ? new int[]{from, to} : null;
-            }
-            for (int from = 0; from < Xiangqi.CELLS; from++) {
-                if (!after.canSelect(from)) continue;
-                for (int to : after.candidateSquares(from)) {
-                    Xiangqi.Position next = after.play(from, to);
-                    if (next != null && next.inCheck(true) && find(next, used) != null) return new int[]{from, to};
                     if (nodes < 0 || System.nanoTime() - deadline >= 0) return null;
                 }
             }
             return null;
         }
+
+        int[] response(Xiangqi.Position after, int used) {
+            int offset = (used - 1) * 2;
+            int[] move = lesson.tactic == null ? new int[]{replies[offset], replies[offset + 1]} : tacticalReply(after, offset);
+            if (move == null) return null;
+            Xiangqi.Position next = after.play(move[0], move[1]);
+            return next != null && find(next, used) != null ? move : null;
+        }
     }
 
-    private int[] evasion(Xiangqi.Position position) {
-        if (!position.inCheck(true)) return null;
-        for (int from = 0; from < Xiangqi.CELLS; from++) {
-            if (!position.canSelect(from)) continue;
-            for (int to : position.candidateSquares(from)) {
-                if (meetsEvasionGoal(position, from, to) && position.play(from, to) != null) return new int[]{from, to};
+    private int[] tacticalReply(Xiangqi.Position after, int offset) {
+        PracticeExchange.Capture capture = PracticeExchange.bestCapture(after);
+        if (capture != null) return new int[]{capture.from(), capture.to()};
+        int from = replies[offset], to = replies[offset + 1];
+        Xiangqi.Position scripted = after.play(from, to);
+        if (scripted != null && PracticeExchange.winningGainOn(scripted, to) == 0) return new int[]{from, to};
+        for (int alternative = 0; alternative < Xiangqi.CELLS; alternative++) {
+            if (!after.canSelect(alternative)) continue;
+            for (int target : after.candidateSquares(alternative)) {
+                Xiangqi.Position next = after.play(alternative, target);
+                if (next != null && PracticeExchange.winningGainOn(next, target) == 0) return new int[]{alternative, target};
             }
         }
-        return null;
+        return scripted == null ? null : new int[]{from, to};
     }
 
     private static int[] finalMove(Xiangqi.Position position, Lesson lesson) {
@@ -156,6 +176,7 @@ final class PatternExercise extends PracticeSequence {
         Set<String> recent = new HashSet<>();
         recent.add(previous);
         PatternExercise repeated = null;
+        PatternExercise shortEvasion = null;
         long deadline = System.nanoTime() + 110_000_000L;
         for (int attempt = 0; attempt < 40; attempt++) {
             Lesson lesson;
@@ -165,17 +186,32 @@ final class PatternExercise extends PracticeSequence {
                 break;
             }
             Xiangqi.Position base = Xiangqi.Position.fromFen(lesson.fen);
+            if (group.topic == BeginnerCourse.Topic.ESCAPES) {
+                recent.add(lesson.fen);
+                EvasionRules.Move best = EvasionRules.best(base, lesson.title);
+                if (best == null || best.balance() < 0 || !best.themed()) continue;
+                PatternExercise candidate = new PatternExercise(base, lesson, limit, -1, -1);
+                if (limit > 1 && candidate.evasionReply(base, base.play(best.from(), best.to()), best.to(),
+                        1, new long[]{base.searchKey}).result != Result.CONTINUE) {
+                    if (shortEvasion == null && !solved.contains(lesson.fen)) shortEvasion = candidate;
+                    if (repeated == null) repeated = candidate;
+                    continue;
+                }
+                if (!solved.contains(lesson.fen)) return candidate;
+                if (repeated == null) repeated = candidate;
+                continue;
+            }
             if (limit == 1) return new PatternExercise(base, lesson, 1, -1, -1);
             recent.add(lesson.fen);
             int steps = attempt < 8 && System.nanoTime() - deadline < 0 ? limit : 2;
-            PatternExercise candidate = group.topic == BeginnerCourse.Topic.ESCAPES
-                    ? new PatternExercise(base, lesson, steps, -1, -1) : prepare(base, lesson, steps, random);
-            if (candidate == null || candidate.new Search(new long[steps]).find(candidate.opening, 0) == null) continue;
+            PatternExercise candidate = prepare(base, lesson, steps, random);
+            if (candidate == null || candidate.new Search().find(candidate.opening, 0) == null) continue;
             String fen = candidate.opening.fen();
             if (fen.equals(previous)) continue;
             if (!solved.contains(fen)) return candidate;
             if (repeated == null) repeated = candidate;
         }
+        if (shortEvasion != null) return shortEvasion;
         if (repeated != null) return repeated;
         throw new IllegalStateException("No verified practice for " + group.title);
     }

@@ -74,8 +74,12 @@ final class ComputerPlayer {
     }
 
     int[] choose(Xiangqi.Position[] timeline, int level, Parameters parameters, BooleanSupplier cancelled) {
+        return choose(timeline, level, parameters, timeBudgetMillis(level), cancelled);
+    }
+
+    int[] choose(Xiangqi.Position[] timeline, int level, Parameters parameters, int timeoutMillis, BooleanSupplier cancelled) {
         if (cancelled.getAsBoolean()) return null;
-        long deadline = System.nanoTime() + timeBudgetMillis(level) * 1_000_000L;
+        long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
         return new Search(level, parameters, deadline, cancelled, timeline).run(timeline[timeline.length - 1]);
     }
 

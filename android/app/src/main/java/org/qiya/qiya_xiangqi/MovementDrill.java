@@ -12,6 +12,8 @@ enum MovementDrill {
         this.piece = piece;
     }
 
+    boolean requiresCapture() { return this == CANNON; }
+
     int maxSteps() {
         return this == HORSE || this == ROOK || this == CANNON ? RoutePuzzle.MAX_STEPS : 5;
     }

@@ -153,6 +153,9 @@ final class RoutePuzzle {
         return maximum + 1;
     }
 
+    record Snapshot(int at, int blocker, int used, int removed, Xiangqi.Position position,
+                    int replyFrom, int replyTo, Xiangqi.Position beforeReply) {}
+
     final class Session {
         int at = start;
         int blocker = defender;
@@ -162,6 +165,21 @@ final class RoutePuzzle {
         int replyFrom = NONE;
         int replyTo = NONE;
         Xiangqi.Position beforeReply;
+
+        Snapshot snapshot() {
+            return new Snapshot(at, blocker, used, removed, position, replyFrom, replyTo, beforeReply);
+        }
+
+        void restore(Snapshot snapshot) {
+            at = snapshot.at;
+            blocker = snapshot.blocker;
+            used = snapshot.used;
+            removed = snapshot.removed;
+            position = snapshot.position;
+            replyFrom = snapshot.replyFrom;
+            replyTo = snapshot.replyTo;
+            beforeReply = snapshot.beforeReply;
+        }
 
         int hint() {
             Turn[] choices = turns(at, blocker, removed, state(at, blocker, removed));
@@ -229,11 +247,9 @@ final class RoutePuzzle {
     }
 
     private static int captureRunner(Xiangqi.Position after, int target, int pawn) {
-        if (pawn >= 0 && nonCheckingMove(after, pawn, target) != null) return pawn;
+        if (pawn >= 0 && after.play(pawn, target) != null) return pawn;
         for (int from = 0; from < Xiangqi.CELLS; from++) {
-            char piece = after.at(from);
-            if ((piece == 'r' || piece == 'n' || piece == 'c') &&
-                    nonCheckingMove(after, from, target) != null) return from;
+            if (after.play(from, target) != null) return from;
         }
         return NONE;
     }

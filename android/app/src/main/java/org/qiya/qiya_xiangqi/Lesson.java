@@ -46,7 +46,8 @@ final class Lesson {
         if (next == null) return false;
         switch (goal) {
             case ESCAPE_CHECK:
-                return position.inCheck(position.redTurn);
+                return position.inCheck(position.redTurn) && EvasionRules.adequate(position,
+                        EvasionRules.balance(position, target, PracticeExchange.bestCapture(next)));
             case MATE:
                 return next.inCheck(next.redTurn) && !next.hasLegalMove() &&
                         (matePattern == null || matePattern.matches(next));

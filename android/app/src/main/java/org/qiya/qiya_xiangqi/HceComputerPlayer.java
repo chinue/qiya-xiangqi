@@ -20,38 +20,33 @@ final class HceComputerPlayer {
     static final int PROVINCIAL = ComputerPlayer.HIGHEST + 3;
     static final int WORLD = PROVINCIAL + 1;
     static final int HIGHEST = WORLD + 1;
-    private static final int BEGINNER_ELO = 1000;
-    private static final int ELO_STEP = 80;
-    private static final int MIN_UCI_ELO = 1350;
-    private static final int PROVINCIAL_ELO = 2200;
-    private static final int WORLD_ELO = 2700;
-    private static final int FULL_STRENGTH_ESTIMATE = 3080;
     private static final String[] LABELS = Arrays.copyOf(ComputerPlayer.labels(), HIGHEST + 1);
-    // Calibrated at depth 1 against the HCE 1350 preset, in 80-point steps.
-    private static final int[] LOW_MULTI_PV = {28, 12, 8, 7, 5};
-    // Median nodes for the default searches on opening, middlegame and endgame positions.
-    // From provincial champion onward, searches regularly use the full budget.
-    private static final int[] TYPICAL_NODES = {
-            798, 445, 302, 270, 204, 603, 1359, 1359, 1972, 1972, 4141, 9036, 13958, 44558, 77343
+    private static final int FIRST_GRADE_ELO = 1000;
+    private static final int ELO_STEP = 80;
+    private static final int FIRST_GUIDED_GRADE = 2;
+    private static final int[] GUIDED_CANDIDATES = {2, 3, 4, 2, 22, 16};
+    private static final int[] GUIDED_SCORE_GAPS = {
+            12, 12, Integer.MAX_VALUE, 24, Integer.MAX_VALUE, Integer.MAX_VALUE
     };
-    private static final ComputerPlayer.Parameters BEGINNER_PARAMETERS = new ComputerPlayer.Parameters(0, 1, 2500);
-    private static final ComputerPlayer.Parameters PROVINCIAL_PARAMETERS =
-            new ComputerPlayer.Parameters(skillForElo(PROVINCIAL_ELO), 12, 125_000);
-    private static final ComputerPlayer.Parameters WORLD_PARAMETERS =
-            new ComputerPlayer.Parameters(skillForElo(WORLD_ELO), 30, 1_060_000);
-    private static final ComputerPlayer.Parameters FULL_STRENGTH_PARAMETERS =
-            new ComputerPlayer.Parameters(20, 60, 5_500_000);
-    private static final int BEGINNER_TIMEOUT = 20;
-    private static final int PROVINCIAL_TIMEOUT = 300;
+    private static final int[] DEPTHS = {
+            1, 1, 1, 1, 1, 1, 1, 2, 3, 6, 7, 8, 9, 10, 10, 12, 19, 60
+    };
+    private static final int[] NODES = {
+            90, 90, 96, 108, 120, 125, 150, 175, 420, 1250, 1600, 2200,
+            2900, 4700, 6055, 12200, 125000, 550000
+    };
+    private static final int[] TIMEOUT_MS = {
+            20, 20, 20, 20, 20, 49, 59, 71, 85, 102, 122, 146, 175, 209, 250, 300, 2400, 10000
+    };
     private static final String PIECES = "kabnrcp";
     private static final int[] COUNTS = {1, 2, 2, 2, 2, 2, 5};
 
     static {
         LABELS[PROVINCIAL - 2] = "硕士";
         LABELS[PROVINCIAL - 1] = "博士";
-        LABELS[PROVINCIAL] = "省冠军";
-        LABELS[WORLD] = "世界冠军";
-        LABELS[HIGHEST] = "超人类";
+        LABELS[PROVINCIAL] = "省冠";
+        LABELS[WORLD] = "国冠";
+        LABELS[HIGHEST] = "超国冠";
     }
 
     private final ComputerPlayer fallback = new ComputerPlayer();
@@ -60,48 +55,42 @@ final class HceComputerPlayer {
     static String[] labels() { return LABELS.clone(); }
 
     static ComputerPlayer.Parameters defaults(int level) {
-        if (level < LOW_MULTI_PV.length) return BEGINNER_PARAMETERS;
-        if (level == WORLD) return WORLD_PARAMETERS;
-        if (level == HIGHEST) return FULL_STRENGTH_PARAMETERS;
-        return interpolateGrade(level, BEGINNER_PARAMETERS, PROVINCIAL_PARAMETERS);
+        return searchBudget(DEPTHS[level], NODES[level]);
+    }
+
+    static int referenceElo(int level, ComputerPlayer.Parameters parameters) {
+        if (!parameters.equals(defaults(level))) return 0;
+        if (level == HIGHEST) return 3200;
+        if (level == WORLD) return 2700;
+        if (level == PROVINCIAL) return 2300;
+        return FIRST_GRADE_ELO + level * ELO_STEP;
+    }
+
+    static boolean usesBeginnerEvaluation(int level, ComputerPlayer.Parameters parameters) {
+        return level < FIRST_GUIDED_GRADE && parameters.equals(defaults(level));
+    }
+
+    static boolean usesGuidedSearch(int level, ComputerPlayer.Parameters parameters) {
+        return level >= FIRST_GUIDED_GRADE && level < FIRST_GUIDED_GRADE + GUIDED_CANDIDATES.length
+                && parameters.equals(defaults(level));
+    }
+
+    static int guidedCandidateLimit(int level) {
+        return GUIDED_CANDIDATES[level - FIRST_GUIDED_GRADE];
     }
 
     static ComputerPlayer.Parameters interpolateGrade(int level, ComputerPlayer.Parameters first,
                                                      ComputerPlayer.Parameters provincial) {
-        ComputerPlayer.Parameters p = first.interpolateTo(provincial, (double) (level - DEFAULT) / (PROVINCIAL - DEFAULT));
-        int skill = level < LOW_MULTI_PV.length ? BEGINNER_PARAMETERS.skill() : skillForElo(ratedElo(level));
-        return new ComputerPlayer.Parameters(skill, p.depth(), p.nodes());
-    }
-
-    private static int skillForElo(int elo) {
-        return (int) Math.round(Math.pow((elo - 1346.6) / 143.4, 1 / 0.806));
-    }
-
-    static int targetElo(int level) {
-        int elo = ratedElo(level);
-        return elo >= MIN_UCI_ELO ? elo : 0;
-    }
-
-    static int ratedElo(int level) {
-        return level <= PROVINCIAL ? BEGINNER_ELO + ELO_STEP * level : level == WORLD ? WORLD_ELO : 0;
-    }
-
-    static int estimatedElo(int level, ComputerPlayer.Parameters parameters) {
-        int target = ratedElo(level);
-        if (target != 0) return target;
-        return parameters.equals(FULL_STRENGTH_PARAMETERS) ? FULL_STRENGTH_ESTIMATE : 0;
-    }
-
-    static int multiPv(int level) {
-        return level < LOW_MULTI_PV.length ? LOW_MULTI_PV[level] : 1;
+        return searchBudget(first.depth(), first.nodes()).interpolateTo(searchBudget(provincial.depth(), provincial.nodes()),
+                (double) (level - DEFAULT) / (PROVINCIAL - DEFAULT));
     }
 
     static int baseTimeoutMillis(int level) {
-        if (level < LOW_MULTI_PV.length) return BEGINNER_TIMEOUT;
-        if (level == HIGHEST) return 10_000;
-        if (level == WORLD) return 2400;
-        return (int) Math.round(BEGINNER_TIMEOUT * Math.pow((double) PROVINCIAL_TIMEOUT / BEGINNER_TIMEOUT,
-                (double) (level - DEFAULT) / (PROVINCIAL - DEFAULT)));
+        return TIMEOUT_MS[level];
+    }
+
+    static ComputerPlayer.Parameters searchBudget(int depth, int nodes) {
+        return new ComputerPlayer.Parameters(ComputerPlayer.MAX_SKILL, depth, nodes);
     }
 
     static int timeBudgetMillis(SharedPreferences settings, int level) {
@@ -110,18 +99,8 @@ final class HceComputerPlayer {
     }
 
     static double estimatedMillis(SharedPreferences settings, int level, ComputerPlayer.Parameters parameters) {
-        return Math.min(1000.0 * estimatedNodes(level, parameters) / nodesPerSecond(settings),
+        return Math.min(1000.0 * parameters.nodes() / nodesPerSecond(settings),
                 timeBudgetMillis(settings, level));
-    }
-
-    static int estimatedNodes(int level, ComputerPlayer.Parameters parameters) {
-        if (level < TYPICAL_NODES.length) {
-            ComputerPlayer.Parameters preset = defaults(level);
-            if (parameters.depth() == preset.depth() && parameters.skill() == preset.skill()) {
-                return Math.min(TYPICAL_NODES[level], parameters.nodes());
-            }
-        }
-        return parameters.nodes();
     }
 
     private static int nodesPerSecond(SharedPreferences settings) {
@@ -159,31 +138,66 @@ final class HceComputerPlayer {
                  int timeoutMillis, BooleanSupplier cancelled) {
         if (cancelled.getAsBoolean()) return null;
         int fallbackLevel = Math.min(level, ComputerPlayer.HIGHEST);
-        int elo = targetElo(level);
-        ComputerPlayer.Parameters parameters = custom == null ? defaults(level) : custom;
-        ComputerPlayer.Parameters fallbackParameters = elo == 0 ? custom : parameters;
+        ComputerPlayer.Parameters parameters = custom == null ? defaults(level) : searchBudget(custom.depth(), custom.nodes());
+        Xiangqi.Position current = timeline[timeline.length - 1];
+        int[] legal = legalMoves(current, timeline);
+        if (cancelled.getAsBoolean() || legal.length == 0) return null;
+        if (legal.length == 1) return unpack(legal[0]);
+        int win = immediateWin(current, legal, cancelled);
+        if (cancelled.getAsBoolean()) return null;
+        if (win >= 0) return unpack(win);
+        if (usesBeginnerEvaluation(level, parameters)) {
+            int move = BeginnerPlayer.choose(current, legal, level, cancelled);
+            return move < 0 || cancelled.getAsBoolean() ? null : unpack(move);
+        }
+        int guidedFallback = -1;
+        if (usesGuidedSearch(level, parameters)) {
+            int scoreGap = GUIDED_SCORE_GAPS[level - FIRST_GUIDED_GRADE];
+            int evaluationLevel = Math.min(level, BeginnerPlayer.LEVELS - 1);
+            legal = BeginnerPlayer.shortlist(current, legal, evaluationLevel,
+                    guidedCandidateLimit(level), scoreGap, cancelled);
+            if (cancelled.getAsBoolean() || legal.length == 0) return null;
+            if (legal.length == 1) return unpack(legal[0]);
+            guidedFallback = legal[0];
+            Arrays.sort(legal);
+        }
         ACTIVE_SEARCHES.incrementAndGet();
         try {
             if (Library.LOADED && supported(timeline[0])) {
-                Xiangqi.Position current = timeline[timeline.length - 1];
-                int[] legal = legalMoves(current, timeline);
-                if (cancelled.getAsBoolean() || legal.length == 0) return null;
-                if (legal.length == 1) return unpack(legal[0]);
-                int move = nativeChoose(timeline[0].fen() + " - - 0 1", history, legal, parameters.skill(), elo,
-                        multiPv(level), parameters.depth(), parameters.nodes(), timeoutMillis, cancelled);
+                int move = nativeChoose(timeline[0].fen() + " - - 0 1", history, legal,
+                        parameters.depth(), parameters.nodes(), timeoutMillis, cancelled);
                 if (cancelled.getAsBoolean()) return null;
                 if (Arrays.binarySearch(legal, move) >= 0) {
                     if (LOGGED_NATIVE.compareAndSet(false, true)) Log.i(TAG, "Pikafish HCE search active");
                     return unpack(move);
                 }
             }
-            return fallback.choose(timeline, fallbackLevel, fallbackParameters, cancelled);
+            return fallback(timeline, fallbackLevel, parameters, timeoutMillis, guidedFallback, cancelled);
         } catch (LinkageError unavailable) {
             Log.w(TAG, "Native search unavailable", unavailable);
-            return fallback.choose(timeline, fallbackLevel, fallbackParameters, cancelled);
+            return fallback(timeline, fallbackLevel, parameters, timeoutMillis, guidedFallback, cancelled);
         } finally {
             ACTIVE_SEARCHES.decrementAndGet();
         }
+    }
+
+    private int[] fallback(Xiangqi.Position[] timeline, int level, ComputerPlayer.Parameters parameters,
+                           int timeoutMillis, int guidedMove, BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean()) return null;
+        if (guidedMove >= 0) return unpack(guidedMove);
+        return fallback.choose(timeline, level, parameters, timeoutMillis, cancelled);
+    }
+
+    private static int immediateWin(Xiangqi.Position position, int[] legal, BooleanSupplier cancelled) {
+        int stalemate = -1;
+        for (int move : legal) {
+            if (cancelled.getAsBoolean()) return -1;
+            Xiangqi.Position next = position.play(move / Xiangqi.CELLS, move % Xiangqi.CELLS);
+            if (next.hasLegalMove()) continue;
+            if (next.inCheck(next.redTurn)) return move;
+            if (stalemate < 0) stalemate = move;
+        }
+        return stalemate;
     }
 
     static int[] legalMoves(Xiangqi.Position position, Xiangqi.Position[] timeline) {
@@ -237,8 +251,7 @@ final class HceComputerPlayer {
         }
     }
 
-    private static native int nativeChoose(String fen, int[] history, int[] allowed, int skill, int elo,
-                                           int multiPv, int depth, int nodes, int millis,
+    private static native int nativeChoose(String fen, int[] history, int[] allowed, int depth, int nodes, int millis,
                                            BooleanSupplier cancelled);
     private static native int nativeCalibrate(BooleanSupplier cancelled);
 }

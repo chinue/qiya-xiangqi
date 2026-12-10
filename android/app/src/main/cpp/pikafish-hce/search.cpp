@@ -209,17 +209,18 @@ namespace {
   // (goldfish 1.13 = 2000) and a fit through Ordo derived Elo for match (TC 60+0.6)
   // results spanning a wide range of k values.
   struct Skill {
-    Skill(int skill_level, int uci_elo) {
+    Skill(int skill_level, int uci_elo) : protectTactics(uci_elo >= 2200) {
         if (uci_elo)
             level = std::clamp(std::pow((uci_elo - 1346.6) / 143.4, 1 / 0.806), 0.0, 20.0);
         else
             level = double(skill_level);
     }
     bool enabled() const { return level < 20.0; }
-    bool time_to_pick(Depth depth) const { return depth == 1 + int(level); }
+    bool time_to_pick(Depth depth) const { return !protectTactics && depth == 1 + int(level); }
     Move pick_best(size_t multiPV);
 
     double level;
+    const bool protectTactics;
     Move best = MOVE_NONE;
   };
 
@@ -1453,6 +1454,10 @@ moves_loop: // When in check, search starts here
     }
 
     Thread* thisThread = pos.this_thread();
+    if (thisThread == Threads.main())
+        static_cast<MainThread*>(thisThread)->check_time();
+    if (Threads.stop.load(std::memory_order_relaxed))
+        return value_draw(thisThread);
     bestMove = MOVE_NONE;
     ss->inCheck = pos.checkers();
     moveCount = 0;
@@ -1615,6 +1620,8 @@ moves_loop: // When in check, search starts here
       pos.do_move(move, st, givesCheck);
       value = -qsearch<nodeType>(pos, ss+1, -beta, -alpha, depth - 1);
       pos.undo_move(move);
+      if (Threads.stop.load(std::memory_order_relaxed))
+          return value_draw(thisThread);
 
       assert(value > -VALUE_INFINITE && value < VALUE_INFINITE);
 
@@ -1799,6 +1806,19 @@ moves_loop: // When in check, search starts here
 
     // RootMoves are already sorted by score in descending order
     Value topScore = rootMoves[0].score;
+    if (protectTactics)
+    {
+        // Keep proven mates and use only candidates scored close to the best move in the last search.
+        if (topScore <= VALUE_MATED_IN_MAX_PLY || topScore >= VALUE_MATE_IN_MAX_PLY)
+            return rootMoves[0].pv[0];
+
+        size_t eligible = 1;
+        while (eligible < multiPV
+               && rootMoves[eligible].score > VALUE_MATED_IN_MAX_PLY
+               && topScore - rootMoves[eligible].score <= PawnValueMg / 2)
+            ++eligible;
+        multiPV = eligible;
+    }
     int delta = std::min(topScore - rootMoves[multiPV - 1].score, PawnValueMg);
     int maxScore = -VALUE_INFINITE;
     double weakness = 120 - 2 * level;
@@ -1830,6 +1850,12 @@ moves_loop: // When in check, search starts here
 
 void MainThread::check_time() {
 
+  if (Limits.nodes && Threads.nodes_searched() >= (uint64_t)Limits.nodes)
+  {
+      Threads.stop = true;
+      return;
+  }
+
   if (--callsCnt > 0)
       return;
 
@@ -1852,8 +1878,7 @@ void MainThread::check_time() {
       return;
 
   if (   (Limits.use_time_management() && (elapsed > Time.maximum() - 10 || stopOnPonderhit))
-      || (Limits.movetime && elapsed >= Limits.movetime)
-      || (Limits.nodes && Threads.nodes_searched() >= (uint64_t)Limits.nodes))
+      || (Limits.movetime && elapsed >= Limits.movetime))
       Threads.stop = true;
 }
 

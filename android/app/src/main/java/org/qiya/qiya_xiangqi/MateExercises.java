@@ -7,6 +7,69 @@ import static org.qiya.qiya_xiangqi.Xiangqi.WIDTH;
 import static org.qiya.qiya_xiangqi.Xiangqi.cell;
 
 final class MateExercises {
+    enum CannonLayout {
+        ALIGNED, REAR_OFF_FILE, FRONT_OFF_FILE, ON_KING_RANK, SAME_FILE, SAME_RANK, SAME_FLANK, OPPOSITE_FLANKS
+    }
+
+    // Ignore cannon distances, mirrored files and incidental pieces when comparing openings.
+    static CannonLayout cannonLayout(Xiangqi.Position position) {
+        int first = -1, second = -1;
+        for (int square = 0; square < Xiangqi.CELLS; square++) {
+            if (position.at(square) != 'C') continue;
+            if (first < 0) first = square;
+            else second = square;
+        }
+        if (second < 0) return null;
+        int king = position.king(false);
+        int kingFile = king % WIDTH, kingRank = king / WIDTH;
+        int firstFile = first % WIDTH, secondFile = second % WIDTH;
+        int firstRank = first / WIDTH, secondRank = second / WIDTH;
+        if (firstRank == kingRank || secondRank == kingRank) return CannonLayout.ON_KING_RANK;
+        if (firstFile == kingFile && secondFile == kingFile) return CannonLayout.ALIGNED;
+        if (firstFile == kingFile) return CannonLayout.REAR_OFF_FILE;
+        if (secondFile == kingFile) return CannonLayout.FRONT_OFF_FILE;
+        if (firstFile == secondFile) return CannonLayout.SAME_FILE;
+        if (firstRank == secondRank) return CannonLayout.SAME_RANK;
+        return (firstFile < kingFile) == (secondFile < kingFile) ? CannonLayout.SAME_FLANK : CannonLayout.OPPOSITE_FLANKS;
+    }
+
+    static int homeShield(Xiangqi.Position position) {
+        if (position.at(cell(4, 0)) != 'k') return 0;
+        int wings = position.at(cell(2, 0)) == 'b' && position.at(cell(3, 0)) == 'a' ? 1 : 0;
+        if (position.at(cell(6, 0)) == 'b' && position.at(cell(5, 0)) == 'a') wings++;
+        return wings;
+    }
+
+    static char cannonInterposer(Xiangqi.Position after) {
+        int king = after.king(false);
+        for (int rear = 0; rear < Xiangqi.CELLS; rear++) {
+            if (after.at(rear) != 'C' || onlyBetween(after, rear, king) != 'C') continue;
+            int fileStep = Integer.signum(rear % WIDTH - king % WIDTH);
+            int rankStep = Integer.signum(rear / WIDTH - king / WIDTH);
+            int step = fileStep + WIDTH * rankStep;
+            int front = king + step;
+            while (after.at(front) != 'C') front += step;
+            if (front == king + step) continue;
+
+            // A non-cannon on the same square keeps the rear cannon's screen but cannot check along this line.
+            char[] board = copy(after);
+            board[front] = 'A';
+            Xiangqi.Position single = Xiangqi.Position.fromBoard(board, false);
+            for (int to = king + step; to != front; to += step) {
+                for (int from = 0; from < board.length; from++) {
+                    char defender = board[from];
+                    if ("abncr".indexOf(defender) < 0 || single.play(from, to) == null) continue;
+                    char[] blocked = copy(after);
+                    blocked[from] = 0;
+                    blocked[to] = defender;
+                    Xiangqi.Position doubleCannon = Xiangqi.Position.fromBoard(blocked, false);
+                    if (!doubleCannon.givesCheckFrom(rear, true) && doubleCannon.givesCheckFrom(front, true)) return defender;
+                }
+            }
+        }
+        return 0;
+    }
+
     enum Pattern {
         DOUBLE_CANNON, DOUBLE_ROOK, FACING_GENERALS;
 

@@ -22,6 +22,8 @@ constexpr int Squares = 90;
 constexpr char StartingFen[] = "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1";
 std::timed_mutex engineMutex;
 int engineCpu = -2;
+int lastDepth = 0;
+int lastNodes = 0;
 
 struct Cancellation {
     JNIEnv* env;
@@ -67,6 +69,9 @@ void prepareEngine(int cpu) {
         UCI::init(Options);
         // The app's game rules do not adjudicate a draw after sixty rounds without a capture.
         Options["Sixty Move Rule"] = std::string("false");
+        Options["Skill Level"] = std::string("20");
+        Options["UCI_LimitStrength"] = std::string("false");
+        Options["MultiPV"] = std::string("1");
         Tune::init();
         PSQT::init();
         Bitboards::init();
@@ -117,8 +122,8 @@ struct Result {
 };
 
 Result search(const std::string& fen, const std::vector<jint>& history,
-              const std::vector<jint>& allowed, int skill, int elo, int multiPv, int depth,
-              int nodes, int millis, bool calibration, const Cancellation& cancelled) {
+              const std::vector<jint>& allowed, int depth, int nodes, int millis,
+              bool calibration, const Cancellation& cancelled) {
     std::unique_lock<std::timed_mutex> lock(engineMutex, std::defer_lock);
     while (!lock.try_lock_for(8ms)) {
         if (cancelled.requested()) return {};
@@ -129,10 +134,6 @@ Result search(const std::string& fen, const std::vector<jint>& history,
     prepareEngine(cpu);
     if (cancelled.requested() || (calibration && engineCpu < 0)) return {};
 
-    Options["Skill Level"] = std::to_string(skill);
-    Options["UCI_LimitStrength"] = std::string(elo > 0 ? "true" : "false");
-    if (elo > 0) Options["UCI_Elo"] = std::to_string(elo);
-    Options["MultiPV"] = std::to_string(multiPv);
     Position position;
     auto states = std::make_unique<std::deque<StateInfo>>(1);
     position.set(fen, &states->back(), Threads.main());
@@ -149,7 +150,10 @@ Result search(const std::string& fen, const std::vector<jint>& history,
     limits.movetime = millis;
     limits.silent = true;
     for (jint code : allowed) limits.searchmoves.push_back(decode(code));
-    if (calibration) Search::clear();
+    // Keep a deeper grade's cached results from influencing a shallower grade after a switch.
+    if (calibration || depth != lastDepth || nodes != lastNodes) Search::clear();
+    lastDepth = depth;
+    lastNodes = nodes;
     limits.startTime = now();
     Threads.start_thinking(position, states, limits);
     while (!Threads.main()->wait_for_search_finished_for(8ms)) {
@@ -174,20 +178,20 @@ Cancellation callback(JNIEnv* env, jobject supplier) {
 extern "C" JNIEXPORT jint JNICALL
 Java_org_qiya_qiya_1xiangqi_HceComputerPlayer_nativeChoose(
         JNIEnv* env, jclass, jstring fen, jintArray history, jintArray allowed,
-        jint skill, jint elo, jint multiPv, jint depth, jint nodes, jint millis, jobject supplier) {
+        jint depth, jint nodes, jint millis, jobject supplier) {
     auto cancel = callback(env, supplier);
     auto board = readString(env, fen);
     auto moves = readArray(env, history);
     auto legal = readArray(env, allowed);
     if (!cancel.test || env->ExceptionCheck() || board.empty() || legal.empty()) return -1;
-    return search(board, moves, legal, skill, elo, multiPv, depth, nodes, millis, false, cancel).move;
+    return search(board, moves, legal, depth, nodes, millis, false, cancel).move;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_org_qiya_qiya_1xiangqi_HceComputerPlayer_nativeCalibrate(JNIEnv* env, jclass, jobject supplier) {
     auto cancel = callback(env, supplier);
     if (!cancel.test) return 0;
-    auto result = search(StartingFen, {}, {}, 20, 0, 1, 60, 500000, 2000, true, cancel);
+    auto result = search(StartingFen, {}, {}, 60, 500000, 2000, true, cancel);
     return result.nodes == 0 || result.millis <= 0
             ? 0 : static_cast<jint>(result.nodes * 1000 / result.millis);
 }

@@ -159,6 +159,12 @@ final class SequenceExercises {
             mate(DOUBLE_ROOK, '\0', 5, true, false, "~BwjlmQ4kRKkupoA"), // 4k4/9/4P4/6c2/RR7/9/9/9/3n1K3/9 w
             mate(DOUBLE_ROOK, '\0', 5, true, false, "~CAjjmLwZQ1KI1qVg"), // 4k4/5P3/5a1Rb/7N1/9/R8/9/9/9/5K3 w
             mate(DOUBLE_ROOK, '\0', 5, true, false, "~ChsDnH0QYohZi8HkQVVA"), // 9/4aknP1/2R1Pa3/3R1n3/9/9/9/9/9/4K4 w
+            mate(DOUBLE_ROOK, '\0', 4, true, false, "~CQjlbLSXg0ia1Bq0rAA"), // 4k4/9/3rba2R/9/2r1N2R1/9/9/9/9/5K3 w
+            mate(DOUBLE_ROOK, '\0', 4, true, false, "~CRqkaLOZM2kHJVTkrAA"), // 9/4C3n/4k2N1/R8/9/9/9/2c6/2n3R2/5K3 w
+            mate(DOUBLE_ROOK, '\0', 4, true, false, "~CAjjYUGqlslHagWE"), // 4k4/4a4/9/9/4N1b2/9/R8/9/9/p2K3R1 w
+            mate(DOUBLE_ROOK, '\0', 5, true, false, "~CgUhHDMNoohWCzKpepUA"), // 2b1k1P2/4n4/2RaP4/9/6b2/9/7R1/9/9/3K5 w
+            mate(DOUBLE_ROOK, '\0', 5, true, false, "~CRGDVJSWc4h81U0EqAA"), // 8c/4C4/b3k4/1R2N4/6b2/9/9/9/8R/3K5 w
+            mate(DOUBLE_ROOK, '\0', 5, true, false, "~CQbCmF0McmxejSK0qgA"), // 3P5/1Pnk5/1P3n2R/9/7R1/9/9/9/9/4K4 w
             mate(FACING_GENERALS, 'R', 4, true, false, "~BwTA6COWY1LJKoA"), // 2Pnk4/9/4P3b/9/9/5R3/9/9/9/4K4 w
             mate(FACING_GENERALS, 'R', 4, true, false, "~BhjjmO2qmUlUAA"), // 9/3k1P3/9/2r6/6b2/9/9/9/2R6/4K4 w
             mate(FACING_GENERALS, 'R', 4, true, false, "~BRjjmW22SqA"), // 9/3k1P3/9/9/9/r8/R8/9/9/4K4 w

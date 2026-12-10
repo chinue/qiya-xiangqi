@@ -13,11 +13,14 @@ record ExerciseReview(String key, String board, String setup) {
     static ExerciseReview sequence(PracticeGroup group, PracticeSequence puzzle) {
         String setup;
         if (puzzle instanceof TargetExercise target) {
-            StringBuilder fields = new StringBuilder("target\t" + target.start + "\t" + target.goal + "\t" + target.victim);
+            String type = target.preparedGuard >= 0 ? "target-setup" : "target";
+            StringBuilder fields = new StringBuilder(type + "\t" + target.start + "\t" + target.goal + "\t" + target.victim);
+            if (target.preparedGuard >= 0) fields.append('\t').append(target.preparedGuard);
             if (target.attack != null) for (int at : target.attack) fields.append('\t').append(at);
             setup = fields.toString();
         } else if (puzzle instanceof MateSequence mate) {
             setup = "mate\t" + mate.pattern.name() + "\t" + (int) mate.checker + "\t" + mate.continuous + "\t" + mate.instruction;
+            if (mate.screenLesson) setup += "\tscreen";
         } else if (puzzle instanceof PatternExercise pattern) {
             Lesson lesson = pattern.lesson;
             StringBuilder fields = new StringBuilder(pattern.plan.length == 0 ? "pattern" : "pattern-path");
@@ -60,11 +63,21 @@ record ExerciseReview(String key, String board, String setup) {
             case "target" -> new TargetExercise(opening, steps, Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
                     Integer.parseInt(fields[4]), fields.length == 5 ? null :
                     Arrays.stream(fields, 5, fields.length).mapToInt(Integer::parseInt).toArray());
-            case "mate" -> new MateSequence(opening, steps, MateExercises.Pattern.valueOf(fields[2]),
-                    (char) Integer.parseInt(fields[3]), Boolean.parseBoolean(fields[4]), fields[5]);
+            case "target-setup" -> new TargetExercise(opening, steps, Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
+                    Integer.parseInt(fields[4]), Arrays.stream(fields, 6, fields.length).mapToInt(Integer::parseInt).toArray(),
+                    Integer.parseInt(fields[5]));
+            case "mate" -> restoreMate(opening, steps, fields);
             case "pattern", "pattern-path" -> restorePattern(group, opening, steps, fields);
             default -> throw new IllegalArgumentException("Unknown review exercise");
         };
+    }
+
+    private static MateSequence restoreMate(Xiangqi.Position opening, int steps, String[] fields) {
+        boolean screenLesson = fields.length > 6 && fields[6].equals("screen");
+        MateSequence mate = new MateSequence(opening, steps, MateExercises.Pattern.valueOf(fields[2]),
+                (char) Integer.parseInt(fields[3]), Boolean.parseBoolean(fields[4]), fields[5], screenLesson);
+        if (screenLesson && fields.length == 11) mate.withOpeningHint(Integer.parseInt(fields[9]), Integer.parseInt(fields[10]));
+        return mate;
     }
 
     private static PatternExercise restorePattern(PracticeGroup group, Xiangqi.Position opening, int steps, String[] fields) {

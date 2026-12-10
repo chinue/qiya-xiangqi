@@ -8,6 +8,18 @@ import static org.junit.Assert.*;
 import static org.qiya.qiya_xiangqi.Xiangqi.cell;
 
 public class RouteAndBattleTest {
+    @Test public void aLegalCaptureThatAlsoChecksDefeatsTheRoute() {
+        char[] board = new char[Xiangqi.CELLS];
+        board[cell(4, 9)] = 'K';
+        board[cell(5, 0)] = 'k';
+        board[cell(7, 6)] = 'r';
+        RoutePuzzle route = new RoutePuzzle('R', false, 1, cell(4, 6), cell(0, 6), -1, board);
+        RoutePuzzle.Session play = route.new Session();
+        assertEquals(RoutePuzzle.Result.FAILED, play.step(cell(4, 6)));
+        assertEquals(cell(7, 6), play.replyFrom);
+        assertTrue(play.position.inCheck(true));
+    }
+
     @Test public void allBudgetsAndObjectivesProduceFreshSolvableBoards() {
         for (char piece : "NRC".toCharArray()) {
             for (boolean capture : new boolean[]{false, true}) {
@@ -39,10 +51,32 @@ public class RouteAndBattleTest {
     }
 
     @Test public void routeSessionCompletesAnActualCapture() {
-        RoutePuzzle puzzle = RoutePuzzle.generate('C', true, 1, new Random(2026));
-        RoutePuzzle.Session session = puzzle.new Session();
-        assertEquals(RoutePuzzle.Result.SUCCESS, session.step(puzzle.goal));
-        assertEquals('C', session.position.at(puzzle.goal));
+        assertTrue(MovementDrill.CANNON.requiresCapture());
+        assertFalse(MovementDrill.HORSE.requiresCapture());
+        for (int limit : new int[]{1, 2, 5}) {
+            RoutePuzzle puzzle = RoutePuzzle.generate('C', true, limit, new Random(2026 + limit));
+            RoutePuzzle.Session session = puzzle.new Session();
+            RoutePuzzle.Result result;
+            do {
+                int from = session.at, to = session.hint();
+                assertTrue(to >= 0);
+                Xiangqi.Position before = session.position;
+                result = session.step(to);
+                if (result == RoutePuzzle.Result.SUCCESS) {
+                    assertEquals(puzzle.goal, to);
+                    assertEquals('p', before.at(to));
+                    int step = Integer.signum(to % Xiangqi.WIDTH - from % Xiangqi.WIDTH) +
+                            Xiangqi.WIDTH * Integer.signum(to / Xiangqi.WIDTH - from / Xiangqi.WIDTH);
+                    int screens = 0;
+                    for (int square = from + step; square != to; square += step) {
+                        if (before.at(square) != 0) screens++;
+                    }
+                    assertEquals(1, screens);
+                    assertEquals('C', session.position.at(to));
+                }
+            } while (result == RoutePuzzle.Result.CONTINUE);
+            assertEquals(RoutePuzzle.Result.SUCCESS, result);
+        }
     }
 
     @Test public void interceptingPawnCanTakeTheTrainingPiece() {
@@ -66,11 +100,20 @@ public class RouteAndBattleTest {
         RoutePuzzle.Session session = puzzle.new Session();
         assertEquals(78, session.at);
         assertEquals('N', session.position.at(46));
+        RoutePuzzle.Snapshot start = session.snapshot();
         assertEquals(RoutePuzzle.Result.CONTINUE, session.step(76));
         assertEquals('p', session.position.at(46));
+        RoutePuzzle.Snapshot afterCapture = session.snapshot();
         assertEquals(RoutePuzzle.Result.CONTINUE, session.step(49));
         assertEquals(0, session.position.at(46));
         assertEquals(Xiangqi.Error.OK, session.position.error(49, 46));
+        session.restore(start);
+        assertEquals('N', session.position.at(46));
+        session.restore(afterCapture);
+        assertEquals(1, session.used);
+        assertEquals(46, session.replyTo);
+        assertEquals(RoutePuzzle.Result.CONTINUE, session.step(49));
+        assertEquals(0, session.position.at(46));
         assertEquals(RoutePuzzle.Result.FAILED, session.step(46));
         assertEquals('p', session.position.at(46));
     }

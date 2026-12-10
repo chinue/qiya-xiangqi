@@ -8,11 +8,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 final class CourseProgress {
     static final int DEFAULT_DRILL_TARGET = 10;
     static final int MAX_DRILL_TARGET = 99;
     static final int DEFAULT_MULTI_STEPS = 5;
+    static final int CANNON_RECENT_LIMIT = 12;
     enum MultiStep {
         MOVEMENT("走法", "multi-movement-steps", RoutePuzzle.MAX_STEPS),
         CAPTURE("吃子", "multi-capture-steps", 9),
@@ -202,6 +204,24 @@ final class CourseProgress {
 
     String lastGroupBoard(PracticeGroup group) { return lastBoard(group.key); }
 
+    List<String> recentGroupBoards(PracticeGroup group) {
+        List<String> recent = new ArrayList<>();
+        String last = lastGroupBoard(group);
+        if (!last.isEmpty()) recent.add(last);
+        if (isDoubleCannon(group)) {
+            for (String saved : storage.getString(group.key + ":previous-boards", "").split("\n")) {
+                try {
+                    String fen = PositionCodec.restoreFen(saved);
+                    if (!fen.isEmpty() && !recent.contains(fen)) recent.add(fen);
+                } catch (IllegalArgumentException invalid) {
+                    // Older or invalid entries need not prevent selecting an exercise.
+                }
+                if (recent.size() == CANNON_RECENT_LIMIT) break;
+            }
+        }
+        return recent;
+    }
+
     private String lastBoard(String key) {
         try {
             return PositionCodec.restoreFen(storage.getString(key + ":recent", ""));
@@ -215,7 +235,18 @@ final class CourseProgress {
     }
 
     void rememberGroupBoard(PracticeGroup group, String fen) {
-        rememberBoard(group.key, fen);
+        if (!isDoubleCannon(group)) {
+            rememberBoard(group.key, fen);
+            return;
+        }
+        String previous = recentGroupBoards(group).stream().filter(board -> !board.equals(fen))
+                .limit(CANNON_RECENT_LIMIT - 1).map(PositionCodec::store).collect(Collectors.joining("\n"));
+        storage.edit().putString(group.key + ":recent", PositionCodec.store(fen))
+                .putString(group.key + ":previous-boards", previous).apply();
+    }
+
+    private static boolean isDoubleCannon(PracticeGroup group) {
+        return group.topic == BeginnerCourse.Topic.MATES && MateExercises.Pattern.of(group) == MateExercises.Pattern.DOUBLE_CANNON;
     }
 
     private void rememberBoard(String key, String fen) {
@@ -291,6 +322,12 @@ final class CourseProgress {
         int attempt = storage.getInt("assessment-attempts", 0);
         storage.edit().putInt("assessment-attempts", attempt + 1).apply();
         return attempt;
+    }
+
+    ShortGame startShortGame() {
+        int opening = storage.getInt("assessment-short-game-openings", 0);
+        storage.edit().putInt("assessment-short-game-openings", opening + 1).apply();
+        return new ShortGame(opening);
     }
 
     boolean passed() { return storage.getBoolean("beginner-passed", false); }

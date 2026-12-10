@@ -83,8 +83,10 @@ final class BeginnerCourse {
                 "Nb9>a7", "Nb6>d7 Cb5", "Nh7>f6 Ch6", "Nd6>e8 Pc6", "Ng5>e4 Pg6");
         moveSet("象飞田", 'B', "象飞田，注意塞象眼。", "象飞田，注意塞象眼。",
                 "Bc9>a7 Cd8", "Bg9>i7 Cf8", "Be7>c5 Cf6", "Bc5>e7 Cb6", "Bg5>e7 Ch6");
-        moveSet("炮打隔", 'C', "炮沿直线走，吃子要隔一个炮架。", "炮沿直线走，吃子要隔一个炮架。",
-                "Ca7>a4", "Cb7>b2 Nb5 cb2", "Ch7>h3 Nh5 ch3", "Cc7>g7 Ne7 pg7", "Cf6>c6 Nd6 pc6");
+        for (String layout : new String[]{"Ca8>a4 Ra6 pa4", "Cb7>b2 Nb5 cb2", "Ch7>h3 Nh5 ch3",
+                "Cc7>g7 Ne7 pg7", "Cf6>c6 Nd6 pc6"}) {
+            add(Topic.MOVES, "炮打隔", 'C', new VoiceCopy("隔一个炮架，吃掉星星标记的黑子。"), Lesson.Goal.MOVE, layout);
+        }
         moveSet("兵过河", 'P', "兵不能后退，过河就能横走。", "兵不能后退，过河就能横走。",
                 "Pa6>a5", "Pc5>c4", "Pb4>c4", "Pg3>f3", "Pi2>i1");
         moveSet("仕守九宫", 'A', "仕只在九宫斜走一格。", "仕只在九宫斜走一格。",
@@ -131,13 +133,13 @@ final class BeginnerCourse {
     private void escapes() {
         escapeSet("避將", "让紅帥避开对方的攻击。",
                 "Ke9>f9 re3", "Ke9>d9 re4 kf0", "Ke8>f8 re4", "Kd9>e9 rd4 kf0", "Kf9>e9 rf4");
-        escapeSet("隔將", "把紅車移到攻击线上，护住紅帥。",
-                "Rf8>e8 re2", "Rd7>e7 re3 kf0", "Rb6>e6 re4", "Rg5>e5 re2", "Ra4>e4 re0 kf0");
-        escapeSet("吃將", "用紅車吃掉将军的黑棋。",
-                "Rb3>e3 re3", "Ra4>e4 re4", "Rh5>e5 re5", "Rf6>e6 re6", "Rc7>e7 re7");
-        for (String layout : new String[]{"Ke9>f9 nd7", "Rh8>e8 ce3 Ne7", "Ke9>d9 ce3 Ne7 kf0",
-                "Rh7>e7 ne7 Kd9 kf0", "Ke9>f9 nf7"}) {
-            add(Topic.ESCAPES, "看清危险", 'K', new VoiceCopy("找出来将的棋子，再走一步应将。"),
+        escapeSet("隔將", "用己方棋子切断攻击线路，护住紅帥。",
+                "Rf8>e8 re2 ra7", "Rf4>e4 ce2 Ne5 ra7", "Rb8>d8 nd7 kf0 ri7", "Rd8>d9 ra9 kf0", "Ra8>e8 re0 kf0");
+        escapeSet("吃將", "找出并安全吃掉将军的黑棋。",
+                "Rb3>e3 re3 ra8", "Ra4>e4 re4 ri8", "Rh5>e5 re5 ra8", "Rf6>e6 re6", "Rc7>e7 re7");
+        for (String layout : new String[]{"Ke9>f9 nd7", "Rh8>e8 re3", "Ke9>d9 ce3 Ne7 kf0",
+                "Rh7>e7 ne7 Kd9 kf0", "Rh4>e4 re4 kd1"}) {
+            add(Topic.ESCAPES, "应將集合", 'K', new VoiceCopy("找出来将的棋子，选择合适的应将办法。"),
                     Lesson.Goal.ESCAPE_CHECK, layout);
         }
     }
@@ -145,9 +147,8 @@ final class BeginnerCourse {
     private void escapeSet(String title, String prompt, String... layouts) {
         for (String layout : layouts) {
             add(Topic.ESCAPES, title, 'K',
-                    new VoiceCopy(prompt + "走到星星处。", prompt.replace("紅車", "红驹")
-                            .replace("紅帥", "红帅") + "走到星星处。"),
-                    Lesson.Goal.MOVE, layout);
+                    new VoiceCopy(prompt, prompt.replace("紅車", "红驹").replace("紅帥", "红帅")),
+                    Lesson.Goal.ESCAPE_CHECK, layout);
         }
     }
 

@@ -26,8 +26,9 @@ final class TargetExercises {
                     2 + random.nextInt(Math.min(3, maximum) - 1);
             TargetExercise candidate;
             if (!protection) candidate = capture(runner, steps, random);
-            else if (runner == 'R' && steps > 1 && attempt % 2 == 0) candidate = rookProtection(random);
-            else if (attempt % 2 == 0 || (runner == 'A' && steps > 1)) candidate = disarm(runner, steps, random);
+            else if (runner == 'A') candidate = steps > 1 ? advisorProtection(random) : protection(runner, steps, random);
+            else if (runner == 'R') candidate = rookProtection(steps, random);
+            else if (attempt % 2 == 0) candidate = disarm(runner, steps, random);
             else candidate = protection(runner, steps, random);
             if (candidate == null) continue;
             if (attempt % 3 != 0) candidate = addScenery(candidate, random);
@@ -52,7 +53,7 @@ final class TargetExercises {
             break;
         }
         return new TargetExercise(Xiangqi.Position.fromBoard(board, true), candidate.limit, candidate.start,
-                candidate.goal, candidate.victim, candidate.attack);
+                candidate.goal, candidate.victim, candidate.attack, candidate.preparedGuard);
     }
 
     private static boolean onAttackPath(int[] path, int square) {
@@ -60,7 +61,20 @@ final class TargetExercises {
         return false;
     }
 
-    private static TargetExercise rookProtection(Random random) {
+    private static TargetExercise rookProtection(int steps, Random random) {
+        if (steps == 1) {
+            return random.nextInt(4) == 0 ? rookBlocksCannon(random) : protection('R', steps, random);
+        }
+        return switch (random.nextInt(5)) {
+            case 0 -> rookProtectsOnFile(random);
+            case 1 -> rookProtectsOnRank(random);
+            case 2 -> rookPreparesCannonBlock(random);
+            case 3 -> protection('R', steps, random);
+            default -> disarm('R', steps, random);
+        };
+    }
+
+    private static TargetExercise rookProtectsOnRank(Random random) {
         // Place the victim across the palace. The red general and the horse obstruct the rook's two direct routes.
         boolean mirror = random.nextBoolean();
         int rookFile = random.nextInt(3);
@@ -80,6 +94,86 @@ final class TargetExercises {
                 new int[]{attacker, homeCell(victimFile, 7, mirror)});
     }
 
+    private static TargetExercise rookProtectsOnFile(Random random) {
+        // The rook must get around the two obstacles before it can protect the victim along its file.
+        boolean mirror = random.nextBoolean();
+        int rookFile = random.nextInt(3);
+        int victimFile = 4 + random.nextInt(2);
+        int victimRank = 3 + random.nextInt(3);
+        int start = homeCell(rookFile, 8, mirror);
+        int victim = homeCell(victimFile, victimRank, mirror);
+        int attacker = homeCell(7 + random.nextInt(2), victimRank + 1, mirror);
+        char[] board = new char[CELLS];
+        board[homeCell(3, 7, mirror)] = 'K';
+        board[homeCell(victimFile == 5 ? 4 : 5, random.nextInt(3), mirror)] = 'k';
+        board[start] = 'R';
+        board[homeCell(rookFile, 7, mirror)] = PositionEditor.allowed('B', homeCell(rookFile, 7, mirror)) ? 'B' : 'N';
+        board[homeCell(rookFile + 1, 8, mirror)] = 'C';
+        board[victim] = pieceFor("PCNB", victim, random);
+        board[attacker] = 'r';
+        return new TargetExercise(Xiangqi.Position.fromBoard(board, true), 2, start, -1, victim,
+                new int[]{attacker, homeCell(victimFile, victimRank + 1, mirror)});
+    }
+
+    private static TargetExercise rookBlocksCannon(Random random) {
+        // A second screen closer to the cannon cuts off its capture of the victim.
+        boolean mirror = random.nextBoolean();
+        int rank = 3 + random.nextInt(4);
+        int start = homeCell(5 + random.nextInt(2), rank + 1, mirror);
+        int victim = homeCell(random.nextInt(3), rank, mirror);
+        int screen = homeCell(3 + random.nextInt(2), rank, mirror);
+        int cannon = homeCell(8, rank, mirror);
+        char[] board = new char[CELLS];
+        board[homeCell(3, 9, mirror)] = 'K';
+        board[homeCell(4, random.nextInt(3), mirror)] = 'k';
+        board[start] = 'R';
+        board[victim] = pieceFor("PNCBA", victim, random);
+        board[screen] = pieceFor("PNCAB", screen, random);
+        board[cannon] = 'c';
+        return new TargetExercise(Xiangqi.Position.fromBoard(board, true), 1, start, -1, victim, new int[]{cannon});
+    }
+
+    private static TargetExercise rookPreparesCannonBlock(Random random) {
+        // The rook crosses to the cannon's side before cutting its line with a second screen.
+        boolean mirror = random.nextBoolean();
+        int rank = 4 + random.nextInt(2);
+        int start = homeCell(4, 8, mirror);
+        int victim = homeCell(random.nextInt(3), rank, mirror);
+        int cannon = homeCell(8, rank - 1 - random.nextInt(3), mirror);
+        char[] board = new char[CELLS];
+        board[homeCell(5, 9, mirror)] = 'K';
+        board[homeCell(3, random.nextInt(3), mirror)] = 'k';
+        board[start] = 'R';
+        board[homeCell(4, 7, mirror)] = 'B';
+        board[homeCell(3, 8, mirror)] = 'N';
+        board[homeCell(7, 8, mirror)] = 'C';
+        board[homeCell(4, rank, mirror)] = 'P';
+        board[victim] = pieceFor("PCN", victim, random);
+        board[cannon] = 'c';
+        return new TargetExercise(Xiangqi.Position.fromBoard(board, true), 2, start, -1, victim,
+                new int[]{cannon, homeCell(8, rank, mirror)});
+    }
+
+    private static TargetExercise advisorProtection(Random random) {
+        // Clear the centre of the palace so the advisor can defend the opposite corner.
+        boolean mirror = random.nextBoolean();
+        int rank = random.nextBoolean() ? 7 : 9;
+        int attackRank = rank - 1;
+        int center = homeCell(4, 8, mirror);
+        int advisor = homeCell(3, random.nextBoolean() ? 7 : 9, mirror);
+        int victim = homeCell(5, rank, mirror);
+        int rook = homeCell(7 + random.nextInt(2), attackRank, mirror);
+        char[] board = new char[CELLS];
+        board[homeCell(4, 9, mirror)] = 'K';
+        board[homeCell(random.nextBoolean() ? 3 : 5, random.nextInt(3), mirror)] = 'k';
+        board[center] = 'N';
+        board[advisor] = 'A';
+        board[victim] = pieceFor("NCA", victim, random);
+        board[rook] = 'r';
+        return new TargetExercise(Xiangqi.Position.fromBoard(board, true), 2, center, -1, victim,
+                new int[]{rook, homeCell(5, attackRank, mirror)}, advisor);
+    }
+
     private static int homeCell(int file, int rank, boolean mirror) {
         return Xiangqi.cell(mirror ? WIDTH - 1 - file : file, rank);
     }
@@ -94,7 +188,7 @@ final class TargetExercises {
             if (kind >= 0 && (!PositionEditor.allowed(piece, square) ||
                     ++counts[kind] > (Character.toLowerCase(piece) == 'k' ? 1 : 2))) return false;
         }
-        if (candidate.attack != null && candidate.protects(start.withTurn(false), candidate.start, 0)) return false;
+        if (candidate.attack != null && !candidate.plannedThreat(start.withTurn(false), 0)) return false;
         return (!multi || !candidate.canFinishWithin(1)) && candidate.canFinishWithin(candidate.limit);
     }
 

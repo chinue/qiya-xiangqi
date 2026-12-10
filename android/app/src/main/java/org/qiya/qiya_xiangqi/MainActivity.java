@@ -41,11 +41,14 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +60,7 @@ import java.util.HashSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.IntConsumer;
+import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private static final int GREEN = 0xff285c47;
@@ -106,16 +110,22 @@ public final class MainActivity extends Activity {
     private final HceComputerPlayer opponent = new HceComputerPlayer();
     private boolean playingComputer;
     private boolean machineMatch;
+    private boolean machinePaused = true;
     private boolean battleScreenVisible;
+    private boolean trainingGameVisible;
+    private Bundle trainingPractice;
     private boolean historyVisible;
     private boolean levelPickerVisible;
+    private boolean levelPickerRed;
     private boolean foreground;
     private boolean confirmingMachineMatch;
     private boolean playerRed = true;
     private int computerLevel = HceComputerPlayer.DEFAULT;
-    private int machineLevel = HceComputerPlayer.HIGHEST;
+    private int redMachineLevel = HceComputerPlayer.HIGHEST;
+    private int blackMachineLevel = HceComputerPlayer.HIGHEST;
     private SharedPreferences settings;
     private TextView battleTitle;
+    private Button upperMachineLevel, lowerMachineLevel;
     private long lastComputerSearchNanos = -1;
     private boolean restartPending;
     private volatile int computerRequest;
@@ -136,13 +146,19 @@ public final class MainActivity extends Activity {
     private String battleFen = Xiangqi.INITIAL_FEN;
     private String battleName = "";
     private SavedPositions savedPositions;
+    private BattleArchive battleArchive;
+    private BattleArchive.Mode archiveMode;
+    private ReplayPage replayPage;
     private EditorPage activeEditor;
     private final ExecutorService puzzleWorker = Executors.newSingleThreadExecutor();
+    private PracticeCatalog auditedPractice;
     private final Random random = new Random();
     private int puzzleRequest;
     private RoutePuzzle puzzle;
     private RoutePuzzle.Session route;
     private boolean routeFinished;
+    private int routeRequestedLimit;
+    private PracticeNavigation practiceNavigation;
     private char sequenceChecker = 'R';
     private PracticeGroup activeGroup;
 
@@ -159,6 +175,7 @@ public final class MainActivity extends Activity {
         });
         progress = new CourseProgress(getSharedPreferences("beginner-course", MODE_PRIVATE));
         savedPositions = new SavedPositions(getSharedPreferences("saved-positions", MODE_PRIVATE));
+        battleArchive = new BattleArchive(new File(getFilesDir(), "battle-history"));
         if (Build.VERSION.SDK_INT >= 33) sessionBack = () -> {
             if (backAction != null) backAction.run();
         };
@@ -167,18 +184,36 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        cancelComputerTurn();
         state.putBoolean("muted", muted);
         state.putBoolean("history-visible", historyVisible);
-        if (game != null && hasBattleReview()) {
+        if (trainingPractice != null) {
+            Bundle saved = new Bundle(trainingPractice);
+            saved.putParcelableArrayList("frames", new ArrayList<>(practiceNavigation.snapshots));
+            saved.putInt("frame-index", practiceNavigation.index);
+            state.putBundle("training-practice", saved);
+        }
+        else if (trainingGameVisible && game != null) state.putBundle("training-game", saveTrainingGame());
+        if (archiveMode != null) {
+            state.putInt("archive-mode", archiveMode.ordinal());
+            if (replayPage != null) {
+                state.putString("archive-name", replayPage.name);
+                state.putInt("archive-ply", replayPage.ply);
+            }
+        }
+        if (game != null && hasBattleReview() && trainingPractice == null) {
             savePositionState(state, "battle-fen", battleFen);
             state.putString("battle-name", battleName);
             state.putBoolean("computer", playingComputer);
             state.putBoolean("machine-match", machineMatch);
+            state.putBoolean("machine-paused", machinePaused);
             state.putBoolean("level-picker-visible", levelPickerVisible);
+            state.putBoolean("level-picker-red", levelPickerRed);
             state.putBoolean("restart-pending", restartPending);
             state.putBoolean("player-red", playerRed);
             state.putInt("grade-level", computerLevel);
-            state.putInt("machine-grade-level", machineLevel);
+            state.putInt("red-machine-grade-level", redMachineLevel);
+            state.putInt("black-machine-grade-level", blackMachineLevel);
             state.putInt("review-ply", reviewPly);
             state.putLong("search-time", lastComputerSearchNanos);
             state.putString("feedback", battleFeedback.display);
@@ -216,19 +251,164 @@ public final class MainActivity extends Activity {
         return state.getString(key);
     }
 
+    private Bundle saveTrainingGame() {
+        Bundle state = new Bundle();
+        state.putBundle("lesson", TrainingState.lesson(lesson));
+        state.putBundle("original", TrainingState.lesson(originalLesson));
+        state.putParcelableArrayList("practice", TrainingState.lessons(practice));
+        state.putParcelableArrayList("assessment", TrainingState.lessons(assessment));
+        state.putParcelableArrayList("mistakes", TrainingState.lessons(assessmentMistakes));
+        if (activeGroup != null) state.putString("group", activeGroup.key);
+        state.putInt("index", practiceIndex);
+        state.putInt("answers", answers);
+        state.putBoolean("reviewing", reviewing);
+        state.putBoolean("intermediate-review", intermediateReview);
+        state.putBoolean("completed", completed);
+        state.putBoolean("missed", missed);
+        state.putBoolean("hint", showHint);
+        state.putInt("selected", selected);
+        state.putString("feedback", caption.getText().toString());
+        savePositionState(state, "opening", game.positionAt(0).fen());
+        int[] moves = new int[game.plyCount()];
+        for (int i = 0; i < moves.length; i++) {
+            Xiangqi.Game.Ply move = game.moveAt(i + 1);
+            moves[i] = move.from * Xiangqi.CELLS + move.to;
+        }
+        state.putIntArray("moves", moves);
+        if (shortGame != null) {
+            ShortGame.Snapshot saved = shortGame.snapshot();
+            state.putString("short-opening", saved.fen());
+            state.putInt("short-turns", saved.turns());
+            state.putBoolean("short-previous-gift", saved.previousGift());
+            state.putBoolean("short-consecutive-gifts", saved.consecutiveGifts());
+            state.putLong("short-deadline", deadline);
+        }
+        return state;
+    }
+
+    private void restoreTrainingGame(Bundle state) {
+        lesson = TrainingState.lesson(state.getBundle("lesson"));
+        originalLesson = TrainingState.lesson(state.getBundle("original"));
+        practice = TrainingState.lessons(state.getParcelableArrayList("practice"));
+        assessment = TrainingState.lessons(state.getParcelableArrayList("assessment"));
+        assessmentMistakes.clear();
+        assessmentMistakes.addAll(TrainingState.lessons(state.getParcelableArrayList("mistakes")));
+        activeGroup = findPracticeGroup(state.getString("group"));
+        practiceIndex = state.getInt("index");
+        answers = state.getInt("answers");
+        reviewing = state.getBoolean("reviewing");
+        intermediateReview = state.getBoolean("intermediate-review");
+        completed = state.getBoolean("completed");
+        missed = state.getBoolean("missed");
+        showHint = state.getBoolean("hint");
+        selected = state.getInt("selected", -1);
+        String shortOpening = state.getString("short-opening");
+        if (shortOpening != null) {
+            shortGame = new ShortGame(new ShortGame.Snapshot(shortOpening, state.getInt("short-turns"),
+                    state.getBoolean("short-previous-gift"), state.getBoolean("short-consecutive-gifts")));
+            deadline = state.getLong("short-deadline");
+        }
+        game = new Xiangqi.Game(restorePositionState(state, "opening"));
+        lastFrom = lastTo = -1;
+        for (int move : state.getIntArray("moves")) {
+            if (!game.play(move / Xiangqi.CELLS, move % Xiangqi.CELLS)) break;
+            lastFrom = move / Xiangqi.CELLS;
+            lastTo = move % Xiangqi.CELLS;
+        }
+        buildGameScreen();
+        renderStandardBoard(new VoiceCopy(state.getString("feedback", ""), ""));
+        if (lesson != null && completed && assessment == null) {
+            int ply = game.plyCount();
+            showLessonResult(ply > 0 && lesson.accepts(game.positionAt(ply - 1), lastFrom, lastTo));
+        }
+    }
+
+    private PracticeGroup findPracticeGroup(String key) {
+        if (key == null) return null;
+        for (BeginnerCourse.Topic topic : BeginnerCourse.Topic.values()) {
+            if (!topic.listed() || topic == BeginnerCourse.Topic.MOVES) continue;
+            for (PracticeGroup group : PracticeGroup.of(course, topic)) {
+                if (group.key.equals(key)) return group;
+            }
+        }
+        return null;
+    }
+
+    private boolean restorePractice(Bundle state) {
+        ExerciseReview review = ExerciseReview.restore(state.getString("exercise"));
+        reviewing = state.getBoolean("reviewing");
+        if (review.key().startsWith("route:")) {
+            MovementDrill drill = review.drill();
+            puzzle = review.openRoute(drill);
+            routeRequestedLimit = state.getInt("requested-limit");
+            showRoute(drill);
+            restorePracticeFrames(state, frame -> applyRouteFrame(drill, frame));
+            return true;
+        }
+        PracticeGroup group = findPracticeGroup(review.key());
+        if (group == null) return false;
+        PracticeSequence exercise = review.openSequence(group);
+        int[] hint = state.getIntArray("opening-hint");
+        if (hint != null && exercise instanceof MateSequence mate) mate.withOpeningHint(hint[0], hint[1]);
+        int limit = state.getInt("requested-limit");
+        char checker = state.getChar("checker");
+        PracticeSequence.Session session = showSequence(group, exercise, limit, checker);
+        restorePracticeFrames(state, frame -> applySequenceFrame(group, exercise, session, limit, checker, frame));
+        return true;
+    }
+
+    private void restorePracticeFrames(Bundle state, Consumer<Bundle> apply) {
+        ArrayList<Bundle> frames = state.getParcelableArrayList("frames");
+        practiceNavigation.reset();
+        for (Bundle frame : frames) practiceNavigation.record(() -> apply.accept(frame), frame);
+        practiceNavigation.seek(state.getInt("frame-index"));
+    }
+
+    private Bundle practiceState(ExerciseReview review, int limit, String result, VoiceCopy feedback) {
+        Bundle state = new Bundle();
+        state.putString("exercise", review.stored());
+        state.putInt("requested-limit", limit);
+        state.putString("result", result);
+        state.putString("feedback", feedback.display);
+        state.putBoolean("reviewing", reviewing);
+        state.putInt("selected", selected);
+        state.putInt("last-from", lastFrom);
+        state.putInt("last-to", lastTo);
+        return state;
+    }
+
+    private void restorePracticeSelection(Bundle state) {
+        trainingPractice = state;
+        selected = state.getInt("selected");
+        lastFrom = state.getInt("last-from");
+        lastTo = state.getInt("last-to");
+        board.suggest(-1, -1);
+    }
+
     private boolean restoreSession(Bundle state) {
         if (state == null) return false;
         muted = state.getBoolean("muted");
+        Bundle savedPractice = state.getBundle("training-practice");
+        if (savedPractice != null && restorePractice(savedPractice)) return true;
+        Bundle savedTrainingGame = state.getBundle("training-game");
+        if (savedTrainingGame != null) {
+            restoreTrainingGame(savedTrainingGame);
+            return true;
+        }
         String savedBattleFen = restorePositionState(state, "battle-fen");
         if (savedBattleFen != null) {
             battleFen = savedBattleFen;
             battleName = state.getString("battle-name", "");
             playingComputer = state.getBoolean("computer");
             machineMatch = state.getBoolean("machine-match");
+            machinePaused = state.getBoolean("machine-paused", true);
             playerRed = state.getBoolean("player-red");
             computerLevel = state.getInt("grade-level", state.containsKey("level") ?
                     ComputerPlayer.fromLegacyLevel(state.getInt("level")) : savedBattleLevel(false));
-            machineLevel = state.getInt("machine-grade-level", machineMatch ? computerLevel : savedBattleLevel(true));
+            redMachineLevel = state.getInt("red-machine-grade-level",
+                    state.getInt("machine-grade-level", savedMachineLevel(true)));
+            blackMachineLevel = state.getInt("black-machine-grade-level",
+                    state.getInt("machine-grade-level", savedMachineLevel(false)));
             resetGame();
             int[] moves = state.getIntArray("moves");
             for (int move : moves) {
@@ -240,6 +420,7 @@ public final class MainActivity extends Activity {
                 Repetition.Ruling blocked = game.blockedRepetition();
                 if (blocked != null) game.forfeitRepetition(blocked);
             }
+            pauseMachineAtEnd();
             reviewPly = Math.min(state.getInt("review-ply", -1), game.plyCount() - 1);
             restartPending = state.getBoolean("restart-pending") && game.plyCount() > 0 &&
                     game.outcome() == Xiangqi.Outcome.PLAYING;
@@ -252,6 +433,15 @@ public final class MainActivity extends Activity {
             activeEditor = new EditorPage(back, new PositionEditor(savedEditorFen),
                     state.getBoolean("editor-flipped"));
         }
+        int savedMode = state.getInt("archive-mode", -1);
+        if (savedMode >= 0 && savedMode < BattleArchive.Mode.values().length) {
+            BattleArchive.Mode mode = BattleArchive.Mode.values()[savedMode];
+            Runnable historyBack = activeEditor == null ? back : activeEditor::show;
+            String name = state.getString("archive-name");
+            if (name == null) showBattleHistory(mode, historyBack);
+            else openRecordedBattle(mode, name, state.getInt("archive-ply"), historyBack);
+            return true;
+        }
         if (state.getBoolean("history-visible")) {
             showHistory(activeEditor == null ? back : activeEditor::show);
             return true;
@@ -261,7 +451,7 @@ public final class MainActivity extends Activity {
             return true;
         }
         if (game == null) return false;
-        if (state.getBoolean("level-picker-visible")) selectComputerLevel();
+        if (state.getBoolean("level-picker-visible")) selectComputerLevel(state.getBoolean("level-picker-red", playerRed));
         else buildGameScreen();
         return true;
     }
@@ -269,7 +459,15 @@ public final class MainActivity extends Activity {
     private LinearLayout screen() { return screen(PAPER); }
 
     private LinearLayout screen(int backgroundColor) {
+        if (replayPage != null) {
+            replayPage.pause();
+            replayPage = null;
+        }
+        archiveMode = null;
         battleScreenVisible = false;
+        trainingGameVisible = false;
+        trainingPractice = null;
+        practiceNavigation = null;
         historyVisible = false;
         levelPickerVisible = false;
         FrameLayout root = new FrameLayout(this);
@@ -441,6 +639,18 @@ public final class MainActivity extends Activity {
         add(body, labeledButton(R.drawable.ic_learn, "练习题量", MINT, GREEN,
                 () -> askParent(this::showPracticeSettings)), 5);
         add(body, labeledButton(R.drawable.ic_next, "多步练习步数", MINT, GREEN, this::showMultiStepSettings), 5);
+        for (BattleArchive.Mode mode : BattleArchive.Mode.values()) {
+            Switch autoSave = new Switch(this);
+            autoSave.setText("自动保存" + mode.label);
+            autoSave.setTextColor(GREEN);
+            autoSave.setMinHeight(dp(48));
+            autoSave.setPadding(dp(12), 0, dp(12), 0);
+            autoSave.setBackground(background(MINT, 13));
+            autoSave.setChecked(settings.getBoolean(mode.settingKey(), false));
+            autoSave.setOnCheckedChangeListener((button, checked) ->
+                    settings.edit().putBoolean(mode.settingKey(), checked).apply());
+            add(body, autoSave, 5);
+        }
     }
 
     private int hintMinimumLevel() {
@@ -459,7 +669,6 @@ public final class MainActivity extends Activity {
         addHeader(body, "棋力参数", this::showSettings);
         add(body, labeledButton(R.drawable.ic_edit, "自动填充中间等级", MINT, GREEN,
                 this::confirmFillSearchParameters), 5);
-        add(body, text("每步用时结合本机测速和各档搜索预算估算，随局面变化。", 14, GREEN, false), 8);
         for (int level = HceComputerPlayer.DEFAULT; level <= HceComputerPlayer.HIGHEST; level++) {
             int selected = level;
             ComputerPlayer.Parameters p = searchParameters(level);
@@ -478,23 +687,21 @@ public final class MainActivity extends Activity {
         addHeader(body, HceComputerPlayer.label(level) + "棋力参数", this::showSearchParameters);
         ComputerPlayer.Parameters current = searchParameters(level);
         add(body, text(searchEstimate(level, current), 15, GREEN, false), 6);
-        int elo = HceComputerPlayer.targetElo(level);
-        if (elo == 0 && HceComputerPlayer.ratedElo(level) > 0) {
-            add(body, text("实测配平 • MultiPV " + HceComputerPlayer.multiPv(level), 14, GREEN, false), 6);
+        add(body, text("目标分以旧版限强档为参照，自定义参数需另测。", 14, GREEN, false), 6);
+        if (HceComputerPlayer.usesBeginnerEvaluation(level, current)) {
+            add(body, text("本档用一步评估，棋力由吃子和风险评分决定。修改深度或节点后改用 HCE 搜索。此处时间为预算估算。", 14, GREEN, false), 6);
+        } else if (HceComputerPlayer.usesGuidedSearch(level, current)) {
+            add(body, text("HCE 复核一步评估排名靠前的着法，最多 " +
+                    HceComputerPlayer.guidedCandidateLimit(level) + " 着。修改搜索参数后搜索全部合法着。", 14, GREEN, false), 6);
+        } else {
+            add(body, text("HCE 搜索全部合法着。", 14, GREEN, false), 6);
         }
-        EditText skill = addSearchParameterInput(body,
-                elo == 0 ? "Skill Level（0–20）" : "Skill Level（由 UCI_Elo 决定，取整）", current.skill());
-        skill.setEnabled(elo == 0);
         EditText depth = addSearchParameterInput(body, "搜索深度（1–60）", current.depth());
         EditText nodes = addSearchParameterInput(body, "搜索节点上限", current.nodes());
         add(body, labeledButton(R.drawable.ic_confirm, "保存", GREEN, 0xffffffff, () -> {
-            int skillValue = enteredNumber(skill);
             int depthValue = enteredNumber(depth);
             int nodeValue = enteredNumber(nodes);
-            if (skillValue < 0 || skillValue > ComputerPlayer.MAX_SKILL) {
-                skill.setError("请输入 0 到 " + ComputerPlayer.MAX_SKILL);
-                skill.requestFocus();
-            } else if (depthValue < 1 || depthValue > ComputerPlayer.MAX_DEPTH) {
+            if (depthValue < 1 || depthValue > ComputerPlayer.MAX_DEPTH) {
                 depth.setError("请输入 1 到 " + ComputerPlayer.MAX_DEPTH);
                 depth.requestFocus();
             } else if (nodeValue < 1) {
@@ -502,7 +709,7 @@ public final class MainActivity extends Activity {
                 nodes.requestFocus();
             } else {
                 SharedPreferences.Editor editor = settings.edit();
-                putSearchParameters(editor, level, new ComputerPlayer.Parameters(skillValue, depthValue, nodeValue));
+                putSearchParameters(editor, level, HceComputerPlayer.searchBudget(depthValue, nodeValue));
                 editor.apply();
                 showSearchParameters();
             }
@@ -517,12 +724,11 @@ public final class MainActivity extends Activity {
     }
 
     private String searchEstimate(int level, ComputerPlayer.Parameters parameters) {
-        int elo = HceComputerPlayer.estimatedElo(level, parameters);
-        String rating = HceComputerPlayer.targetElo(level) != 0 ? "目标 UCI_Elo " + elo
-                : HceComputerPlayer.ratedElo(level) != 0 ? "目标 " + elo + " Elo"
-                : elo == 0 ? "等级分待测" : "预估 " + elo + " Elo";
+        int elo = HceComputerPlayer.referenceElo(level, parameters);
+        String rating = elo == 0 ? "Elo 未测" : "目标 " + elo + " Elo";
         double millis = HceComputerPlayer.estimatedMillis(settings, level, parameters);
-        return rating + " • 每步约 " + searchDuration(millis) + " • 上限 " +
+        return rating + " • 深度 " + parameters.depth() + " • " + parameters.nodes() + " 节点" +
+                " • 每步约 " + searchDuration(millis) + " • 上限 " +
                 searchDuration(HceComputerPlayer.timeBudgetMillis(settings, level));
     }
 
@@ -569,10 +775,8 @@ public final class MainActivity extends Activity {
     private ComputerPlayer.Parameters searchParameters(int level) {
         ComputerPlayer.Parameters defaults = HceComputerPlayer.defaults(level);
         String key = "search." + level + ".";
-        int skill = HceComputerPlayer.targetElo(level) == 0
-                ? settings.getInt(key + "skill", defaults.skill()) : defaults.skill();
-        return new ComputerPlayer.Parameters(skill,
-                settings.getInt(key + "depth", defaults.depth()), settings.getInt(key + "nodes", defaults.nodes()));
+        return HceComputerPlayer.searchBudget(settings.getInt(key + "depth", defaults.depth()),
+                settings.getInt(key + "nodes", defaults.nodes()));
     }
 
     private ComputerPlayer.Parameters customSearchParameters(int level) {
@@ -581,7 +785,7 @@ public final class MainActivity extends Activity {
 
     private void putSearchParameters(SharedPreferences.Editor editor, int level, ComputerPlayer.Parameters p) {
         String key = "search." + level + ".";
-        editor.putInt(key + "skill", p.skill()).putInt(key + "depth", p.depth()).putInt(key + "nodes", p.nodes());
+        editor.remove(key + "skill").putInt(key + "depth", p.depth()).putInt(key + "nodes", p.nodes());
     }
 
     private void showBattleDefaults() {
@@ -601,11 +805,15 @@ public final class MainActivity extends Activity {
                     settings.edit().putInt(defaultLevelKey(dualMachine), level).apply();
                     showDefaultGradePicker(dualMachine);
                 });
-        if (settings.contains(battleLevelKey(dualMachine))) {
-            String current = HceComputerPlayer.label(savedBattleLevel(dualMachine));
+        if (settings.contains(battleLevelKey(dualMachine)) || dualMachine &&
+                (settings.contains(machineLevelKey(true)) || settings.contains(machineLevelKey(false)))) {
+            String current = dualMachine ? "紅方 " + HceComputerPlayer.label(savedMachineLevel(true)) + " · 黑方 " +
+                    HceComputerPlayer.label(savedMachineLevel(false)) : HceComputerPlayer.label(savedBattleLevel(false));
             add(body, text("对弈沿用上次选择：" + current, 15, GREEN, false), 12);
             add(body, labeledButton(R.drawable.ic_reset, "对弈使用默认棋力", MINT, GREEN, () -> {
-                settings.edit().remove(battleLevelKey(dualMachine)).apply();
+                SharedPreferences.Editor edit = settings.edit().remove(battleLevelKey(dualMachine));
+                if (dualMachine) edit.remove(machineLevelKey(true)).remove(machineLevelKey(false));
+                edit.apply();
                 showDefaultGradePicker(dualMachine);
             }), 5);
         }
@@ -685,9 +893,11 @@ public final class MainActivity extends Activity {
         computerRequest++;
         playingComputer = computer;
         machineMatch = dualMachine;
+        machinePaused = true;
         playerRed = true;
         computerLevel = savedBattleLevel(false);
-        machineLevel = savedBattleLevel(true);
+        redMachineLevel = savedMachineLevel(true);
+        blackMachineLevel = savedMachineLevel(false);
         battleFen = fen;
         battleName = name;
         openLesson(null);
@@ -726,6 +936,7 @@ public final class MainActivity extends Activity {
                 if (!intermediate && entry.key().startsWith("route:")) {
                     MovementDrill drill = entry.drill();
                     RoutePuzzle reviewedRoute = entry.openRoute(drill);
+                    if (drill.requiresCapture() && !reviewedRoute.capture) continue;
                     add(body, labeledButton(pieceIcon(drill.piece), drill.title, 0xffffffff, GREEN, () -> {
                         puzzle = reviewedRoute;
                         showRoute(drill);
@@ -917,6 +1128,7 @@ public final class MainActivity extends Activity {
         LinearLayout body = screen();
         boolean compact = hasBattleReview();
         battleScreenVisible = compact;
+        trainingGameVisible = !compact;
         LinearLayout bar = row();
         bar.addView(gameIcon(compact, R.drawable.ic_back, "返回", this::returnHome));
         String name = shortGame != null ? "测评短局" : assessment != null ?
@@ -942,18 +1154,7 @@ public final class MainActivity extends Activity {
             title.setPadding(dp(10), 0, dp(6), 0);
         }
         bar.addView(title, new LinearLayout.LayoutParams(0, compact ? -2 : dp(48), 1));
-        if (compact && (playingComputer || machineMatch)) {
-            Button level = new Button(this);
-            level.setText(levelTitle());
-            level.setTextColor(GREEN);
-            level.setPadding(dp(3), 0, dp(3), 0);
-            level.setAllCaps(false);
-            styleButton(level, MINT, this::selectComputerLevel);
-            level.setMinHeight(0);
-            level.setMinimumHeight(0);
-            fitSingleLineOnLayout(level, 12);
-            bar.addView(level, new LinearLayout.LayoutParams(dp(52), dp(38)));
-        }
+        if (compact && (playingComputer || machineMatch)) addBattleLevels(bar);
         if (lesson != null) {
             bar.addView(iconButton(R.drawable.ic_listen, "听题目", () -> say(instruction().speech)));
             if (activeGroup != null) {
@@ -998,11 +1199,17 @@ public final class MainActivity extends Activity {
         caption.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(body, caption, compact ? 4 : 8);
         controls = row();
-        if (compact) addBattleReview(body);
-        else add(body, controls, 5);
+        if (!compact) add(body, controls, 5);
         voiceNotice = text(VoiceCopy.UNAVAILABLE, 14, GREEN, false);
         add(body, voiceNotice, 4);
         updateVoiceNotice();
+        if (compact) {
+            body.setPadding(body.getPaddingLeft(), body.getPaddingTop(), body.getPaddingRight(), 0);
+            addBattleReview(body);
+        } else if (lesson != null && assessment == null) {
+            practiceNavigation = new PracticeNavigation(body, this::refreshLesson);
+            rememberLessonOpening();
+        }
 
         setBackAction(this::returnHome);
         if (compact) {
@@ -1014,8 +1221,56 @@ public final class MainActivity extends Activity {
         queueComputerTurn();
     }
 
+    private void addBattleLevels(LinearLayout bar) {
+        int height = dp(38);
+        if (!machineMatch) {
+            Button level = battleLevelButton(false, () -> selectComputerLevel(!playerRed));
+            renderBattleLevel(level, !playerRed, false);
+            bar.addView(level, new LinearLayout.LayoutParams(dp(52), height));
+            return;
+        }
+        LinearLayout levels = new LinearLayout(this);
+        levels.setOrientation(LinearLayout.VERTICAL);
+        int gap = 4;
+        int upperHeight = (height - gap) / 2;
+        upperMachineLevel = battleLevelButton(true, () -> selectComputerLevel(!playerRed));
+        lowerMachineLevel = battleLevelButton(true, () -> selectComputerLevel(playerRed));
+        renderMachineLevels();
+        levels.addView(upperMachineLevel, new LinearLayout.LayoutParams(-1, upperHeight));
+        LinearLayout.LayoutParams lower = new LinearLayout.LayoutParams(-1, height - gap - upperHeight);
+        lower.topMargin = gap;
+        levels.addView(lowerMachineLevel, lower);
+        bar.addView(levels, new LinearLayout.LayoutParams(dp(52), height));
+    }
+
+    private Button battleLevelButton(boolean dual, Runnable select) {
+        Button level = new Button(this);
+        level.setGravity(Gravity.CENTER);
+        level.setPadding(dp(3), 0, dp(3), 0);
+        level.setAllCaps(false);
+        styleButton(level, MINT, select);
+        level.setMinHeight(0);
+        level.setMinimumHeight(0);
+        if (dual) level.setIncludeFontPadding(false);
+        fitSingleLineOnLayout(level, dual ? 11 : 12);
+        return level;
+    }
+
+    private void renderBattleLevel(Button level, boolean red, boolean dual) {
+        String label = HceComputerPlayer.label(dual ? machineLevel(red) : computerLevel);
+        level.setText(label);
+        level.setTextColor(dual ? (red ? MOVE_RED : MOVE_BLACK) : GREEN);
+        level.setContentDescription((dual ? VoiceCopy.side(red) + "方棋力 " : "机器棋力 ") + label);
+        fitSingleLine(level, dual ? 11 : 12);
+    }
+
+    private void renderMachineLevels() {
+        renderBattleLevel(upperMachineLevel, !playerRed, true);
+        renderBattleLevel(lowerMachineLevel, playerRed, true);
+    }
+
     private void resetGame() {
-        String fen = shortGame != null ? ShortGame.START_FEN :
+        String fen = shortGame != null ? shortGame.openingFen :
                 lesson == null ? battleFen : lesson.fen;
         game = new Xiangqi.Game(fen);
         selected = lastFrom = lastTo = -1;
@@ -1029,7 +1284,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canPlay() {
-        if (restartPending || (machineMatch && hasBattleReview())) return false;
+        if (restartPending || (machineMatch && !machinePaused && hasBattleReview())) return false;
         if (reviewPly >= 0) return hasBattleReview();
         return !completed && !isComputerTurn(game.position()) &&
                 game.outcome() == Xiangqi.Outcome.PLAYING;
@@ -1041,13 +1296,14 @@ public final class MainActivity extends Activity {
 
     private boolean isComputerTurn(Xiangqi.Position position) {
         return shortGame != null ? !position.redTurn :
-                lesson == null && (machineMatch || (playingComputer && position.redTurn != playerRed));
+                lesson == null && (machineMatch ? !machinePaused : playingComputer && position.redTurn != playerRed);
     }
 
     private boolean canComputerMove() {
-        return game != null && !isFinishing() && !isDestroyed() && !confirmingMachineMatch && game.outcome() == Xiangqi.Outcome.PLAYING &&
-                isComputerTurn(game.position()) && !restartPending &&
-                (!machineMatch || (foreground && battleScreenVisible && reviewPly < 0));
+        return foreground && (battleScreenVisible || trainingGameVisible && shortGame != null)
+                && game != null && !isFinishing() && !isDestroyed() && !confirmingMachineMatch
+                && game.outcome() == Xiangqi.Outcome.PLAYING && isComputerTurn(game.position())
+                && !restartPending && reviewPly < 0;
     }
 
     private void queueComputerTurn() {
@@ -1107,6 +1363,7 @@ public final class MainActivity extends Activity {
         }
         clearBattleHint();
         boolean battle = hasBattleReview();
+        if (battle) saveFinishedBattle();
         boolean capture = battle && before.at(to) != 0;
         VoiceCopy move = battle ? VoiceCopy.battleMove(before, from, to) : VoiceCopy.move(before, from, to);
         lastFrom = from;
@@ -1192,6 +1449,7 @@ public final class MainActivity extends Activity {
         } else if (lesson != null || (ended && !hasBattleReview())) {
             controls.addView(iconButton(R.drawable.ic_reset, "重摆", () -> {
                 resetGame();
+                rememberLessonOpening();
                 render(lesson == null ? VoiceCopy.START : instruction());
                 queueComputerTurn();
             }));
@@ -1239,7 +1497,10 @@ public final class MainActivity extends Activity {
         navigation.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1));
         previousMove = gameIcon(true, R.drawable.ic_back, "上一步", () -> jumpToMove(displayedPly() - 1));
         nextMove = gameIcon(true, R.drawable.ic_next, "下一步", () -> jumpToMove(displayedPly() + 1));
-        hintMove = gameIcon(true, R.drawable.ic_hint, "提示", this::requestBattleHint);
+        hintMove = gameIcon(true, R.drawable.ic_hint, "提示", () -> {
+            if (machineMatch) toggleMachinePause();
+            else requestBattleHint();
+        });
         hintMove.setOnLongClickListener(view -> {
             confirmMachineMatch();
             return true;
@@ -1271,10 +1532,13 @@ public final class MainActivity extends Activity {
             }
         };
         moveScroll.setFocusable(false);
+        moveScroll.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        moveScroll.setContentDescription("走棋步骤");
         moveRows = new LinearLayout(this);
         moveRows.setOrientation(LinearLayout.VERTICAL);
         moveScroll.addView(moveRows, new ScrollView.LayoutParams(-1, -2));
-        LinearLayout.LayoutParams list = new LinearLayout.LayoutParams(-1, dp(144));
+        // Reserve some room on smaller screens and use the rest of the viewport on taller ones.
+        LinearLayout.LayoutParams list = new LinearLayout.LayoutParams(-1, dp(144), 1);
         list.topMargin = dp(4);
         body.addView(moveScroll, list);
         listedGame = null;
@@ -1288,11 +1552,11 @@ public final class MainActivity extends Activity {
         boolean entering = !machineMatch;
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(entering ? "切换成双机对战？" : "退出双机对战？")
-                .setMessage(entering ? "电脑会从本局最新着法接手红黑双方。" : "保留棋局和已走着法。")
+                .setMessage(entering ? "进入后可先设置双方棋力，再开始自动对战。" : "保留棋局和已走着法。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton(entering ? "切换" : "退出", (ignored, button) -> {
                     machineMatch = entering;
-                    if (entering) reviewPly = -1;
+                    machinePaused = true;
                     rebuildBattleForMode();
                 })
                 .create();
@@ -1305,9 +1569,28 @@ public final class MainActivity extends Activity {
 
     private void toggleBattleMode() {
         cancelComputerTurn();
-        if (machineMatch) machineMatch = false;
-        else playingComputer = !playingComputer;
+        if (machineMatch) {
+            machineMatch = false;
+            playingComputer = false;
+        } else if (playingComputer) {
+            machineMatch = true;
+            machinePaused = true;
+        } else {
+            playingComputer = true;
+        }
         rebuildBattleForMode();
+    }
+
+    private void toggleMachinePause() {
+        if (restartPending || (machinePaused && game.outcome() != Xiangqi.Outcome.PLAYING)) return;
+        cancelComputerTurn();
+        machinePaused = !machinePaused;
+        selected = -1;
+        if (!machinePaused && reviewPly >= 0) jumpToMove(game.plyCount());
+        else {
+            renderBattleReview();
+            queueComputerTurn();
+        }
     }
 
     private void rebuildBattleForMode() {
@@ -1323,7 +1606,10 @@ public final class MainActivity extends Activity {
         playerRed = !playerRed;
         selected = -1;
         clearBattleHint();
-        if (machineMatch || game.outcome() != Xiangqi.Outcome.PLAYING) renderBattleReview();
+        if (machineMatch) {
+            renderMachineLevels();
+            renderBattleReview();
+        } else if (game.outcome() != Xiangqi.Outcome.PLAYING) renderBattleReview();
         else render(new VoiceCopy(playerRed ? "你执红。" : "你执黑。"));
         queueComputerTurn();
     }
@@ -1393,7 +1679,7 @@ public final class MainActivity extends Activity {
         }
         findingHint = true;
         int request = ++hintRequest;
-        int level = Math.max(activeBattleLevel(), hintMinimumLevel());
+        int level = Math.max(computerLevel, hintMinimumLevel());
         ComputerPlayer.Parameters parameters = customSearchParameters(level);
         int ply = displayedPly();
         Xiangqi.Position[] timeline = game.searchHistory(ply);
@@ -1431,10 +1717,11 @@ public final class MainActivity extends Activity {
         boolean live = reviewPly < 0;
         Xiangqi.Game.Ply move = shown > 0 ? game.moveAt(shown) : null;
         String turn = VoiceCopy.side(position.redTurn) + "方走";
-        String status = live ? (game.outcome() == Xiangqi.Outcome.PLAYING ?
-                turn + (!(playingComputer || machineMatch) ? "" : isComputerTurn(position) ? " · 电脑" : " · 你走") : battleResult().display) :
+        String seat = machineMatch ? (machinePaused ? " · 已暂停，可手动走棋" : " · 电脑") :
+                playingComputer ? (isComputerTurn(position) ? " · 电脑" : " · 你走") : "";
+        String status = live ? (game.outcome() == Xiangqi.Outcome.PLAYING ? turn + seat : battleResult().display) :
                 shown == 0 ? "回看 · 起始局面" : "回看 · " + shown + " · " + move.notation;
-        if (!live) status += machineMatch ? " · 回到最新着法继续" : " · 可续走";
+        if (!live) status += machineMatch && !machinePaused ? " · 回到最新着法继续" : " · 可续走";
         String warning = live && game.outcome() == Xiangqi.Outcome.PLAYING ? repetitionWarning() : null;
         if (warning != null) status += " · " + warning;
         else if (live && game.outcome() == Xiangqi.Outcome.PLAYING &&
@@ -1456,10 +1743,15 @@ public final class MainActivity extends Activity {
         previousMove.setEnabled(shown > 0);
         nextMove.setEnabled(shown < game.plyCount());
         hintMove.setEnabled(!restartPending);
-        hintMove.setContentDescription(machineMatch ? "提示，长按退出双机对战" : "提示，长按切换双机对战");
+        boolean finishedMachineMatch = machineMatch && game.outcome() != Xiangqi.Outcome.PLAYING;
+        hintMove.setClickable(!finishedMachineMatch);
+        hintMove.setImageResource(machineMatch ? (machinePaused ? R.drawable.ic_play : R.drawable.ic_pause) : R.drawable.ic_hint);
+        hintMove.setContentDescription(finishedMachineMatch ? "双机对战已结束，长按退出双机对战" :
+                machineMatch ? (machinePaused ? "开始双机对战" : "暂停双机对战") + "，长按退出双机对战" :
+                "提示，长按切换双机对战");
         previousMove.setAlpha(previousMove.isEnabled() ? 1f : .42f);
         nextMove.setAlpha(nextMove.isEnabled() ? 1f : .42f);
-        hintMove.setAlpha(restartPending ? .42f : 1f);
+        hintMove.setAlpha(restartPending || finishedMachineMatch ? .42f : 1f);
         moveScroll.setVisibility(game.plyCount() == 0 ? View.GONE : View.VISIBLE);
         populateMoveList(shown, live);
     }
@@ -1568,7 +1860,7 @@ public final class MainActivity extends Activity {
 
     private void beginShortGame() {
         lesson = null;
-        shortGame = new ShortGame();
+        shortGame = progress.startShortGame();
         deadline = SystemClock.elapsedRealtime() + ShortGame.DURATION_MS;
         openGameScreen();
         tick();
@@ -1605,7 +1897,7 @@ public final class MainActivity extends Activity {
             return;
         }
         int request = ++computerRequest;
-        int level = activeBattleLevel();
+        int level = machineMatch ? machineLevel(before.redTurn) : computerLevel;
         ComputerPlayer.Parameters parameters = customSearchParameters(level);
         int[] history = HceComputerPlayer.previousMoves(game, game.plyCount(), timeline);
         int timeout = HceComputerPlayer.timeBudgetMillis(settings, level);
@@ -1615,7 +1907,7 @@ public final class MainActivity extends Activity {
                     () -> request != computerRequest);
             long searchNanos = SystemClock.elapsedRealtimeNanos() - started;
             runOnUiThread(() -> {
-                if (request == computerRequest && game != null && game.position() == before && !isDestroyed()) {
+                if (request == computerRequest && canComputerMove() && game.position() == before) {
                     applyComputerMove(before, move, searchNanos);
                 }
             });
@@ -1627,12 +1919,16 @@ public final class MainActivity extends Activity {
             Repetition.Ruling blocked = game.blockedRepetition();
             if (blocked != null) {
                 game.forfeitRepetition(blocked);
+                saveFinishedBattle();
+                pauseMachineAtEnd();
                 if (shortGame != null) finishAssessment();
                 else render(repetitionLoss());
             }
             return;
         }
         if (!game.play(move[0], move[1])) return;
+        saveFinishedBattle();
+        pauseMachineAtEnd();
         if (shortGame != null) shortGame.recordReply(before, move[0], move[1], lastTo);
         if (searchNanos >= 0) {
             lastComputerSearchNanos = searchNanos;
@@ -1664,13 +1960,33 @@ public final class MainActivity extends Activity {
         if (capture) board.showCapture();
     }
 
+    private void pauseMachineAtEnd() {
+        if (machineMatch && game.outcome() != Xiangqi.Outcome.PLAYING) machinePaused = true;
+    }
+
+    private void saveFinishedBattle() {
+        if (!hasBattleReview() || game.plyCount() == 0 || game.outcome() == Xiangqi.Outcome.PLAYING) return;
+        BattleArchive.Mode mode = machineMatch ? BattleArchive.Mode.COMPUTER_COMPUTER
+                : playingComputer ? BattleArchive.Mode.HUMAN_COMPUTER : BattleArchive.Mode.TWO_PLAYER;
+        if (!settings.getBoolean(mode.settingKey(), false)) return;
+        try {
+            battleArchive.save(mode, game, System.currentTimeMillis());
+        } catch (IOException failure) {
+            Toast.makeText(this, "本局自动保存失败。", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private VoiceCopy battleResult() {
-        String winner = VoiceCopy.side(!game.position().redTurn) + "方赢了！";
-        switch (game.outcome()) {
-            case CHECKMATE: return VoiceCopy.checkmate(!game.position().redTurn);
+        return battleResult(game);
+    }
+
+    private VoiceCopy battleResult(Xiangqi.Game finished) {
+        String winner = VoiceCopy.side(!finished.position().redTurn) + "方赢了！";
+        switch (finished.outcome()) {
+            case CHECKMATE: return VoiceCopy.checkmate(!finished.position().redTurn);
             case STALEMATE: return new VoiceCopy("困毙，" + winner);
             case REPETITION: return VoiceCopy.REPETITION_DRAW;
-            case REPETITION_LOSS: return repetitionLoss();
+            case REPETITION_LOSS: return repetitionLoss(finished);
             default: throw new IllegalStateException("Game is still in progress");
         }
     }
@@ -1684,7 +2000,11 @@ public final class MainActivity extends Activity {
     }
 
     private VoiceCopy repetitionLoss() {
-        Repetition.Ruling ruling = game.ruling();
+        return repetitionLoss(game);
+    }
+
+    private VoiceCopy repetitionLoss(Xiangqi.Game finished) {
+        Repetition.Ruling ruling = finished.ruling();
         return new VoiceCopy(VoiceCopy.side(ruling.offenderRed) + "方" + Repetition.name(ruling.attack) +
                 "判负，" + VoiceCopy.side(!ruling.offenderRed) + "方胜。");
     }
@@ -1764,9 +2084,15 @@ public final class MainActivity extends Activity {
         return settings.getInt(battleLevelKey(dualMachine), defaultBattleLevel(dualMachine));
     }
 
-    private int activeBattleLevel() { return machineMatch ? machineLevel : computerLevel; }
+    private String machineLevelKey(boolean red) {
+        return battleLevelKey(true) + (red ? "-red" : "-black");
+    }
 
-    private String levelTitle() { return HceComputerPlayer.label(activeBattleLevel()); }
+    private int savedMachineLevel(boolean red) {
+        return settings.getInt(machineLevelKey(red), savedBattleLevel(true));
+    }
+
+    private int machineLevel(boolean red) { return red ? redMachineLevel : blackMachineLevel; }
 
     private void updateBattleTitle() {
         if (battleTitle == null) return;
@@ -1783,21 +2109,24 @@ public final class MainActivity extends Activity {
         }
         battleTitle.setText(label);
         fitSingleLine(battleTitle, BATTLE_TITLE_TEXT_SP);
-        String nextMode = machineMatch ? (playingComputer ? "人机对战" : "双人对战") :
-                playingComputer ? "双人对战" : "人机对战";
+        String nextMode = machineMatch ? "双人对战" : playingComputer ? "双机对战" : "人机对战";
         battleTitle.setContentDescription(label + "，点击切换到" + nextMode);
     }
 
-    private void selectComputerLevel() {
+    private void selectComputerLevel(boolean red) {
         cancelComputerTurn();
         clearBattleHint();
-        showGradePicker("机器棋力", activeBattleLevel(), this::buildGameScreen, level -> {
-            if (machineMatch) machineLevel = level;
-            else computerLevel = level;
-            settings.edit().putInt(battleLevelKey(machineMatch), level).apply();
+        String title = machineMatch ? (red ? "紅方棋力" : "黑方棋力") : "机器棋力";
+        showGradePicker(title, machineMatch ? machineLevel(red) : computerLevel, this::buildGameScreen, level -> {
+            if (machineMatch) {
+                if (red) redMachineLevel = level;
+                else blackMachineLevel = level;
+            } else computerLevel = level;
+            settings.edit().putInt(machineMatch ? machineLevelKey(red) : battleLevelKey(false), level).apply();
             buildGameScreen();
         });
         levelPickerVisible = true;
+        levelPickerRed = red;
     }
 
     private LinearLayout showGradePicker(String title, int currentLevel, Runnable back, IntConsumer select) {
@@ -1832,8 +2161,12 @@ public final class MainActivity extends Activity {
         LinearLayout body = screen();
         historyVisible = true;
         addHeader(body, "历史棋谱", back);
+        for (BattleArchive.Mode mode : BattleArchive.Mode.values()) {
+            add(body, labeledButton(R.drawable.ic_history, mode.label + "记录", MINT, GREEN,
+                    () -> showBattleHistory(mode, back)), 5);
+        }
         List<SavedPositions.Entry> entries = savedPositions.all();
-        if (entries.isEmpty()) add(body, text("还没有保存的棋谱。", 16, GREEN, false), 10);
+        if (entries.isEmpty()) add(body, text("还没有保存的摆谱。", 16, GREEN, false), 10);
         for (SavedPositions.Entry entry : entries) {
             LinearLayout record = row();
             Bitmap bitmap = Bitmap.createBitmap(BoardThumbnail.draw(Xiangqi.Position.fromFen(entry.fen)),
@@ -1853,6 +2186,121 @@ public final class MainActivity extends Activity {
             addSpacedControl(record, historyAction(R.drawable.ic_delete, "删除 " + entry.name,
                     () -> askParent(() -> deleteSavedPosition(entry, back))));
             add(body, record, 5);
+        }
+    }
+
+    private void showBattleHistory(BattleArchive.Mode mode, Runnable back) {
+        LinearLayout body = screen();
+        archiveMode = mode;
+        addHeader(body, mode.label + "记录", () -> showHistory(back));
+        List<String> names = battleArchive.names(mode);
+        if (names.isEmpty()) add(body, text("还没有保存的对局。", 16, GREEN, false), 10);
+        for (String name : names) {
+            add(body, labeledButton(R.drawable.ic_play, name, 0xffffffff, GREEN,
+                    () -> openRecordedBattle(mode, name, 0, back)), 5);
+        }
+    }
+
+    private void openRecordedBattle(BattleArchive.Mode mode, String name, int ply, Runnable back) {
+        try {
+            new ReplayPage(mode, name, battleArchive.open(mode, name), ply, back).show();
+        } catch (IOException unreadable) {
+            showBattleHistory(mode, back);
+            Toast.makeText(this, "这盘对局无法打开。", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private final class ReplayPage {
+        private final BattleArchive.Mode mode;
+        private final String name;
+        private final Xiangqi.Game recorded;
+        private final Runnable back;
+        private final Runnable nextFrame = this::advance;
+        private int ply;
+        private boolean playing;
+        private ChessBoard replayBoard;
+        private ImageButton previous, playPause, next;
+        private TextView status;
+
+        ReplayPage(BattleArchive.Mode mode, String name, Xiangqi.Game recorded, int ply, Runnable back) {
+            this.mode = mode;
+            this.name = name;
+            this.recorded = recorded;
+            this.ply = Math.max(0, Math.min(recorded.plyCount(), ply));
+            this.back = back;
+        }
+
+        void show() {
+            LinearLayout body = screen();
+            replayPage = this;
+            archiveMode = mode;
+            addHeader(body, name, () -> showBattleHistory(mode, back));
+            replayBoard = new ChessBoard(MainActivity.this, new ChessBoard.Input() {
+                @Override public void tap(int at) {}
+                @Override public void drag(int from, int to) {}
+            });
+            add(body, replayBoard, 9);
+            status = text("", 16, GREEN, false);
+            status.setGravity(Gravity.CENTER);
+            add(body, status, 8);
+
+            LinearLayout navigation = row();
+            navigation.setGravity(Gravity.CENTER);
+            previous = gameIcon(true, R.drawable.ic_back, "上一步", () -> seek(ply - 1));
+            playPause = gameIcon(true, R.drawable.ic_play, "开始播放", this::togglePlay);
+            next = gameIcon(true, R.drawable.ic_next, "下一步", () -> seek(ply + 1));
+            navigation.addView(previous);
+            addSpacedControl(navigation, playPause);
+            addSpacedControl(navigation, next);
+            add(body, navigation, 5);
+            renderFrame();
+        }
+
+        void pause() {
+            playing = false;
+            clock.removeCallbacks(nextFrame);
+            playPause.setImageResource(R.drawable.ic_play);
+            playPause.setContentDescription("开始播放");
+        }
+
+        private void seek(int step) {
+            pause();
+            ply = step;
+            renderFrame();
+        }
+
+        private void togglePlay() {
+            if (playing) {
+                pause();
+                return;
+            }
+            if (ply == recorded.plyCount()) {
+                ply = 0;
+                renderFrame();
+            }
+            playing = true;
+            playPause.setImageResource(R.drawable.ic_pause);
+            playPause.setContentDescription("暂停播放");
+            advance();
+        }
+
+        private void advance() {
+            if (!playing || replayPage != this) return;
+            ply++;
+            renderFrame();
+            if (ply == recorded.plyCount()) pause();
+            else clock.postDelayed(nextFrame, 900);
+        }
+
+        private void renderFrame() {
+            Xiangqi.Game.Ply move = ply > 0 ? recorded.moveAt(ply) : null;
+            replayBoard.show(recorded.positionAt(ply), -1,
+                    move == null ? -1 : move.from, move == null ? -1 : move.to, false);
+            String label = move == null ? "起始局面" : move.notation;
+            String verdict = ply == recorded.plyCount() ? " · " + battleResult(recorded).display : "";
+            status.setText(ply + "/" + recorded.plyCount() + " · " + label + verdict);
+            previous.setEnabled(ply > 0);
+            next.setEnabled(ply < recorded.plyCount());
         }
     }
 
@@ -2148,7 +2596,7 @@ public final class MainActivity extends Activity {
     private void generateSequence(PracticeGroup group, int limit, char checker) {
         reviewing = false;
         activeGroup = group;
-        String previous = progress.lastGroupBoard(group);
+        List<String> recent = progress.recentGroupBoards(group);
         Set<String> solved = progress.groupExclusions(group);
         int request = ++puzzleRequest;
         LinearLayout body = screen();
@@ -2157,13 +2605,13 @@ public final class MainActivity extends Activity {
         add(body, loading, 12);
         puzzleWorker.execute(() -> {
             try {
-                PracticeSequence exercise = SequenceExercises.create(group, limit, checker, solved, previous, new Random());
+                PracticeSequence exercise = chooseSequence(group, limit, checker, solved, recent);
                 runOnUiThread(() -> {
                     if (request != puzzleRequest || isDestroyed()) return;
                     progress.rememberGroupBoard(group, exercise.opening.fen());
                     showSequence(group, exercise, limit, checker);
                 });
-            } catch (IllegalStateException unavailable) {
+            } catch (IOException | IllegalStateException unavailable) {
                 runOnUiThread(() -> {
                     if (request != puzzleRequest || isDestroyed()) return;
                     loading.setText("这次没有准备好棋局，请再试一次。");
@@ -2174,7 +2622,19 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void showSequence(PracticeGroup group, PracticeSequence exercise, int requestedLimit, char checker) {
+    private PracticeSequence chooseSequence(PracticeGroup group, int limit, char checker, Set<String> solved,
+                                            List<String> recent) throws IOException {
+        Random selection = new Random();
+        if (!PracticeCatalog.covers(group)) {
+            String previous = recent.isEmpty() ? "" : recent.get(0);
+            return SequenceExercises.create(group, limit, checker, solved, previous, selection);
+        }
+        if (auditedPractice == null) auditedPractice = PracticeCatalog.read(getAssets().open("practice-corpus.tsv"));
+        return auditedPractice.choose(group, limit, checker, solved, recent, selection);
+    }
+
+    private PracticeSequence.Session showSequence(PracticeGroup group, PracticeSequence exercise, int requestedLimit,
+                                                   char checker) {
         PracticeSequence.Session session = exercise.new Session();
         selected = session.runner;
         lastFrom = lastTo = -1;
@@ -2210,6 +2670,27 @@ public final class MainActivity extends Activity {
         add(body, caption, 8);
         controls = row();
         add(body, controls, 5);
+        practiceNavigation = new PracticeNavigation(body, () -> {
+            if (reviewing) showSequence(group, exercise, requestedLimit, checker);
+            else generateSequence(group, requestedLimit, checker);
+        });
+        showSequenceControls(group, exercise, session, requestedLimit, checker, null);
+        VoiceCopy instruction = new VoiceCopy(exercise.instruction);
+        renderSequence(exercise, session, instruction, false);
+        rememberSequenceStep(group, exercise, session, requestedLimit, checker, null, instruction);
+        return session;
+    }
+
+    private void showSequenceControls(PracticeGroup group, PracticeSequence exercise, PracticeSequence.Session session,
+                                      int requestedLimit, char checker, PracticeSequence.Reply result) {
+        if (session.finished) {
+            Runnable next = reviewing ? () -> showReview(group.topic.intermediate()) :
+                    () -> generateSequence(group, requestedLimit, checker);
+            showResultControls(() -> showSequence(group, exercise, requestedLimit, checker),
+                    reviewing ? null : next, result.result == PracticeSequence.Result.SUCCESS ? next : null);
+            return;
+        }
+        controls.removeAllViews();
         controls.addView(labeledButton(R.drawable.ic_hint, "提示", MINT, GREEN, () -> {
             int[] move = session.hint();
             if (move == null) {
@@ -2220,7 +2701,28 @@ public final class MainActivity extends Activity {
             board.suggest(move[0], move[1]);
             renderSequence(exercise, session, new VoiceCopy("看看箭头指向的落点。"), false);
         }));
-        renderSequence(exercise, session, new VoiceCopy(exercise.instruction), false);
+    }
+
+    private void rememberSequenceStep(PracticeGroup group, PracticeSequence exercise, PracticeSequence.Session session,
+                                      int limit, char checker, PracticeSequence.Reply result, VoiceCopy feedback) {
+        Bundle state = practiceState(ExerciseReview.sequence(group, exercise), limit,
+                (result == null ? PracticeSequence.Result.CONTINUE : result.result).name(), feedback);
+        state.putChar("checker", checker);
+        if (exercise instanceof MateSequence mate) state.putIntArray("opening-hint", mate.openingHint());
+        TrainingState.saveSequence(state, session.snapshot());
+        trainingPractice = state;
+        practiceNavigation.record(() -> applySequenceFrame(group, exercise, session, limit, checker, state), state);
+    }
+
+    private void applySequenceFrame(PracticeGroup group, PracticeSequence exercise, PracticeSequence.Session session,
+                                    int limit, char checker, Bundle state) {
+        session.restore(TrainingState.sequence(state));
+        restorePracticeSelection(state);
+        VoiceCopy feedback = new VoiceCopy(state.getString("feedback", ""), "");
+        PracticeSequence.Reply result = PracticeSequence.finish(
+                PracticeSequence.Result.valueOf(state.getString("result")), feedback.display);
+        renderSequence(exercise, session, feedback, false);
+        showSequenceControls(group, exercise, session, limit, checker, result);
     }
 
     private void renderSequence(PracticeSequence exercise, PracticeSequence.Session session, VoiceCopy feedback,
@@ -2259,31 +2761,32 @@ public final class MainActivity extends Activity {
                 red.speech + (black == null ? "" : black.speech) + answer.feedback;
         VoiceCopy result = new VoiceCopy(answer.feedback, speech);
         renderSequence(exercise, session, result, true);
-        if (session.finished) {
-            Runnable next = reviewing ? () -> showReview(group.topic.intermediate()) :
-                    () -> generateSequence(group, requestedLimit, checker);
-            showResultControls(() -> showSequence(group, exercise, requestedLimit, checker),
-                    reviewing ? null : next, success ? next : null);
-        }
+        if (session.finished) showSequenceControls(group, exercise, session, requestedLimit, checker, answer);
+        rememberSequenceStep(group, exercise, session, requestedLimit, checker, answer, result);
     }
 
-    private void showRouteOptions(MovementDrill drill, boolean capture) {
+    private void showRouteOptions(MovementDrill drill, boolean requestedCapture) {
         puzzleRequest++;
         reviewing = false;
         LinearLayout body = screen();
         addHeader(body, drill.title, this::showMovementList);
-        LinearLayout goals = row();
-        Button land = labeledButton(R.drawable.ic_next, "走到星星处", capture ? PAPER : GREEN,
-                capture ? GREEN : 0xffffffff, () -> showRouteOptions(drill, false));
-        Button take = labeledButton(R.drawable.ic_board, "吃指定棋子", capture ? GREEN : PAPER,
-                capture ? 0xffffffff : GREEN, () -> showRouteOptions(drill, true));
-        land.setSelected(!capture);
-        take.setSelected(capture);
-        goals.addView(land, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -2, 1);
-        second.leftMargin = dp(6);
-        goals.addView(take, second);
-        add(body, goals, 7);
+        boolean capture = drill.requiresCapture() || requestedCapture;
+        if (drill.requiresCapture()) {
+            add(body, text("隔一个炮架，吃掉星星标记的黑子。", 16, GREEN, false), 7);
+        } else {
+            LinearLayout goals = row();
+            Button land = labeledButton(R.drawable.ic_next, "走到星星处", capture ? PAPER : GREEN,
+                    capture ? GREEN : 0xffffffff, () -> showRouteOptions(drill, false));
+            Button take = labeledButton(R.drawable.ic_board, "吃指定棋子", capture ? GREEN : PAPER,
+                    capture ? 0xffffffff : GREEN, () -> showRouteOptions(drill, true));
+            land.setSelected(!capture);
+            take.setSelected(capture);
+            goals.addView(land, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -2, 1);
+            second.leftMargin = dp(6);
+            goals.addView(take, second);
+            add(body, goals, 7);
+        }
         CourseProgress.MultiStep practice = CourseProgress.MultiStep.MOVEMENT;
         int total = progress.drillTarget(drill);
         String one = stepModeLabel(practice, false, progress.drillCompleted(drill, course, false), total);
@@ -2293,8 +2796,9 @@ public final class MainActivity extends Activity {
                 () -> generateRoute(drill, capture, Math.min(drill.maxSteps(), progress.multiSteps(practice)))), 5);
     }
 
-    private void generateRoute(MovementDrill drill, boolean capture, int limit) {
+    private void generateRoute(MovementDrill drill, boolean requestedCapture, int limit) {
         reviewing = false;
+        boolean capture = drill.requiresCapture() || requestedCapture;
         progress.rememberRouteGoal(drill, capture);
         String previousFen = progress.lastDrillBoard(drill);
         Set<String> solved = progress.drillExclusions(drill, course);
@@ -2309,6 +2813,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (request != puzzleRequest || isDestroyed()) return;
                     puzzle = generated;
+                    routeRequestedLimit = limit;
                     progress.rememberDrillBoard(drill, routeFen());
                     showRoute(drill);
                 });
@@ -2334,7 +2839,7 @@ public final class MainActivity extends Activity {
         if (reviewing) addHeader(body, drill.title, () -> showReview(false));
         else addHeader(body, drill.title, () -> showRouteOptions(drill, puzzle.capture),
                     iconButton(R.drawable.ic_settings, "难度与目标", () -> showRouteOptions(drill, puzzle.capture)),
-                    iconButton(R.drawable.ic_shuffle, "刷新", () -> generateRoute(drill, puzzle.capture, puzzle.limit)));
+                    iconButton(R.drawable.ic_shuffle, "刷新", () -> generateRoute(drill, puzzle.capture, routeRequestedLimit)));
         prompt = text("", 16, GREEN, true);
         prompt.setBackground(background(MINT, 14));
         prompt.setPadding(dp(12), dp(9), dp(12), dp(9));
@@ -2355,14 +2860,48 @@ public final class MainActivity extends Activity {
         add(body, caption, 8);
         controls = row();
         add(body, controls, 5);
+        practiceNavigation = new PracticeNavigation(body, () -> {
+            if (reviewing) showRoute(drill);
+            else generateRoute(drill, puzzle.capture, routeRequestedLimit);
+        });
+        showRouteControls(drill, RoutePuzzle.Result.CONTINUE);
+        String display = drill.requiresCapture() ? "隔一个炮架，吃掉星星标记的黑子。" :
+                puzzle.capture ? "吃掉星星标记的棋子。" : "把棋子走到星星处。";
+        if (puzzle.defender >= 0) display += "黑卒会拦截。";
+        VoiceCopy instruction = new VoiceCopy(display);
+        renderRoute(instruction);
+        rememberRouteStep(drill, RoutePuzzle.Result.CONTINUE, instruction);
+    }
+
+    private void showRouteControls(MovementDrill drill, RoutePuzzle.Result result) {
+        if (result != RoutePuzzle.Result.CONTINUE) {
+            Runnable next = reviewing ? () -> showReview(false) : () -> generateRoute(drill, puzzle.capture, routeRequestedLimit);
+            showResultControls(() -> showRoute(drill), reviewing ? null : next,
+                    result == RoutePuzzle.Result.SUCCESS ? next : null);
+            return;
+        }
+        controls.removeAllViews();
         controls.addView(labeledButton(R.drawable.ic_hint, "提示", MINT, GREEN, () -> {
             int to = route.hint();
             if (to >= 0) board.suggest(route.at, to);
             renderRoute(new VoiceCopy(to >= 0 ? "看箭头指向的落点。" : "这条路线已经走不通，可以重来。"));
         }));
-        String display = puzzle.capture ? "吃掉星星标记的棋子。" : "把棋子走到星星处。";
-        if (puzzle.defender >= 0) display += "黑卒会拦截。";
-        renderRoute(new VoiceCopy(display));
+    }
+
+    private void rememberRouteStep(MovementDrill drill, RoutePuzzle.Result result, VoiceCopy feedback) {
+        Bundle state = practiceState(ExerciseReview.route(drill, puzzle), routeRequestedLimit, result.name(), feedback);
+        TrainingState.saveRoute(state, route.snapshot());
+        trainingPractice = state;
+        practiceNavigation.record(() -> applyRouteFrame(drill, state), state);
+    }
+
+    private void applyRouteFrame(MovementDrill drill, Bundle state) {
+        route.restore(TrainingState.route(state));
+        restorePracticeSelection(state);
+        RoutePuzzle.Result result = RoutePuzzle.Result.valueOf(state.getString("result"));
+        routeFinished = result != RoutePuzzle.Result.CONTINUE;
+        renderRoute(new VoiceCopy(state.getString("feedback", ""), ""));
+        showRouteControls(drill, result);
     }
 
     private void renderRoute(VoiceCopy copy) {
@@ -2370,7 +2909,9 @@ public final class MainActivity extends Activity {
     }
 
     private void renderRoute(VoiceCopy copy, boolean move) {
-        prompt.setText(getString(R.string.practice_remaining, puzzle.capture ? "吃指定棋子" : "走到星星处",
+        String goal = puzzle.runner == 'C' && puzzle.capture ? "隔一个炮架吃子" :
+                puzzle.capture ? "吃指定棋子" : "走到星星处";
+        prompt.setText(getString(R.string.practice_remaining, goal,
                 puzzle.limit - route.used));
         caption.setText(copy.display);
         board.guide(routeFinished ? -1 : route.at,
@@ -2395,7 +2936,9 @@ public final class MainActivity extends Activity {
                 VoiceCopy.move(route.beforeReply, route.replyFrom, route.replyTo);
         String movesSpoken = move.speech + (reply == null ? "" : reply.speech);
         if (result == RoutePuzzle.Result.CONTINUE) {
-            renderRoute(reply == null ? move : new VoiceCopy(reply.display, movesSpoken), true);
+            VoiceCopy feedback = reply == null ? move : new VoiceCopy(reply.display, movesSpoken);
+            renderRoute(feedback, true);
+            rememberRouteStep(drill, result, feedback);
             return;
         }
         routeFinished = true;
@@ -2403,15 +2946,42 @@ public final class MainActivity extends Activity {
         if (success) progress.solveDrill(drill, course, routeFen(), puzzle.limit > 1);
         progress.practiceResult(ExerciseReview.route(drill, puzzle), success);
         VoiceCopy feedback = success ? new VoiceCopy("走对了！") :
-                new VoiceCopy(route.replyTo == to ? "黑卒吃子了，换条线路再试。" : "这次没走到目标。");
+                new VoiceCopy(route.replyTo == to ? "练习棋子被吃了，换条线路再试。" : "这次没走到目标。");
         renderRoute(new VoiceCopy(feedback.display, movesSpoken + feedback.speech), true);
-        Runnable next = reviewing ? () -> showReview(false) : () -> generateRoute(drill, puzzle.capture, puzzle.limit);
-        showResultControls(() -> showRoute(drill), reviewing ? null : next, success ? next : null);
+        showRouteControls(drill, result);
+        rememberRouteStep(drill, result, feedback);
     }
 
     private void showLessonResult(boolean success) {
+        Xiangqi.Game played = game;
+        String feedback = caption.getText().toString();
+        rememberPracticeStep(() -> {
+            game = played;
+            completed = true;
+            renderStandardBoard(new VoiceCopy(feedback, ""));
+            showLessonResultControls(success);
+        });
+        showLessonResultControls(success);
+    }
+
+    private void rememberLessonOpening() {
+        if (practiceNavigation == null) return;
+        practiceNavigation.reset();
+        rememberPracticeStep(() -> {
+            resetGame();
+            renderStandardBoard(instruction());
+            renderGameControls();
+        });
+    }
+
+    private void refreshLesson() {
+        if (activeGroup != null) generateGroupLesson(activeGroup);
+        else replaceLesson();
+    }
+
+    private void showLessonResultControls(boolean success) {
         PracticeGroup group = activeGroup;
-        Runnable replace = group != null ? () -> generateGroupLesson(group) : this::replaceLesson;
+        Runnable replace = this::refreshLesson;
         Runnable next = null;
         if (success) {
             if (group != null) next = replace;
@@ -2419,6 +2989,7 @@ public final class MainActivity extends Activity {
         }
         showResultControls(() -> {
             resetGame();
+            rememberLessonOpening();
             render(instruction());
         }, replace, next);
     }
@@ -2444,6 +3015,7 @@ public final class MainActivity extends Activity {
         if (alternatives.isEmpty()) {
             lesson = BeginnerCourse.mirrored(lesson);
             resetGame();
+            rememberLessonOpening();
             render(instruction());
         } else {
             Lesson next = alternatives.get(random.nextInt(alternatives.size()));
@@ -2457,6 +3029,72 @@ public final class MainActivity extends Activity {
         addBoardAction(R.drawable.ic_reset, "重来", MINT, GREEN, retry);
         if (replace != null) addBoardAction(R.drawable.ic_shuffle, "换一局", MINT, GREEN, replace);
         if (next != null) addBoardAction(R.drawable.ic_next, "下一局", GREEN, 0xffffffff, next);
+    }
+
+    private void rememberPracticeStep(Runnable restore) {
+        if (practiceNavigation == null) return;
+        int from = lastFrom, to = lastTo, selection = selected;
+        practiceNavigation.record(() -> {
+            selected = selection;
+            lastFrom = from;
+            lastTo = to;
+            board.suggest(-1, -1);
+            restore.run();
+        });
+    }
+
+    private final class PracticeNavigation {
+        private final List<Runnable> frames = new ArrayList<>();
+        private final List<Bundle> snapshots = new ArrayList<>();
+        private final ImageButton previous, next;
+        private int index = -1;
+
+        PracticeNavigation(LinearLayout body, Runnable refresh) {
+            LinearLayout navigation = row();
+            previous = iconButton(R.drawable.ic_back, "上一步", () -> seek(index - 1));
+            next = iconButton(R.drawable.ic_next, "下一步", () -> seek(index + 1));
+            addSpacedControl(navigation, previous);
+            addSpacedControl(navigation, next);
+            addSpacedControl(navigation, iconButton(R.drawable.ic_shuffle, "刷新", refresh));
+            add(body, navigation, 6);
+            updateButtons();
+        }
+
+        void reset() {
+            frames.clear();
+            snapshots.clear();
+            index = -1;
+            updateButtons();
+        }
+
+        void record(Runnable frame) {
+            record(frame, null);
+        }
+
+        void record(Runnable frame, Bundle snapshot) {
+            frames.subList(index + 1, frames.size()).clear();
+            snapshots.subList(index + 1, snapshots.size()).clear();
+            frames.add(frame);
+            snapshots.add(snapshot);
+            index++;
+            updateButtons();
+        }
+
+        private void seek(int destination) {
+            if (destination < 0 || destination >= frames.size()) return;
+            index = destination;
+            frames.get(index).run();
+            updateButtons();
+        }
+
+        private void updateButtons() {
+            boolean canRewind = index > 0;
+            boolean canAdvance = index + 1 < frames.size();
+            previous.setEnabled(canRewind);
+            previous.setAlpha(canRewind ? 1f : .4f);
+            next.setEnabled(canAdvance);
+            next.setAlpha(canAdvance ? 1f : .4f);
+        }
     }
 
     private void addBoardAction(int icon, String label, int surface, int ink, Runnable action) {
@@ -2479,7 +3117,7 @@ public final class MainActivity extends Activity {
     }
 
     private void say(String speech, boolean move) {
-        if (!muted) {
+        if (!muted && !TextUtils.isEmpty(speech)) {
             if (move) voice.speakMove(speech);
             else voice.speak(speech);
         }
@@ -2606,9 +3244,19 @@ public final class MainActivity extends Activity {
                 view.getResources().getDisplayMetrics());
         TextPaint paint = new TextPaint(view.getPaint());
         paint.setTextSize(preferred);
-        float required = Layout.getDesiredWidth(view.getText(), paint);
-        float fitted = required > available - 1 ? preferred * (available - 1) / required : preferred;
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted);
+        if (Layout.getDesiredWidth(view.getText(), paint) <= available - 1) {
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, preferred);
+            return;
+        }
+        float lower = 0;
+        float upper = preferred;
+        while (upper - lower > 0.1f) {
+            float candidate = (lower + upper) / 2;
+            paint.setTextSize(candidate);
+            if (Layout.getDesiredWidth(view.getText(), paint) <= available - 1) lower = candidate;
+            else upper = candidate;
+        }
+        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, lower);
     }
 
     private GradientDrawable background(int color, int radius) {
@@ -2622,10 +3270,14 @@ public final class MainActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    @Override protected void onStart() {
-        super.onStart();
+    @Override protected void onResume() {
+        super.onResume();
         foreground = true;
-        if (machineMatch && battleScreenVisible) queueComputerTurn();
+        if (trainingGameVisible && shortGame != null) {
+            clock.removeCallbacks(updateClock);
+            tick();
+        }
+        queueComputerTurn();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -2637,13 +3289,13 @@ public final class MainActivity extends Activity {
         }
     }
 
-    @Override protected void onStop() {
+    @Override protected void onPause() {
         foreground = false;
-        if (machineMatch) {
-            cancelComputerTurn();
-            voice.stop();
-        }
-        super.onStop();
+        cancelComputerTurn();
+        clock.removeCallbacks(updateClock);
+        if (replayPage != null) replayPage.pause();
+        if (machineMatch) voice.stop();
+        super.onPause();
     }
 
     @Override protected void onDestroy() {

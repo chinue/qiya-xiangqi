@@ -3,20 +3,169 @@ package org.qiya.qiya_xiangqi;
 import org.junit.Test;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Random;
+import java.util.Set;
 
 import static org.junit.Assert.*;
 
 public class PracticeSequenceTest {
-    @Test public void capturingTheCheckerCanFinishEarlyWithoutAcceptingQuietEvasions() {
-        String fen = "3k5/9/9/9/9/6p2/4rR3/9/9/4K4 w";
+    @Test public void horseCheckCannotPassProtectionWhileTheRookCanStillWinTheOtherHorse() {
+        Xiangqi.Position opening = Xiangqi.Position.fromFen("9/9/3k5/9/9/N3r1N2/9/9/9/5K3 w");
+        TargetExercise puzzle = new TargetExercise(opening, 1, 51, -1, 45, new int[]{49});
+        assertTrue(opening.play(51, 32).inCheck(false));
+        PracticeSequence.Session session = puzzle.new Session();
+        assertEquals(PracticeSequence.Result.FAILED, session.play(51, 32).result);
+        assertFalse(session.position.inCheck(false));
+        assertTrue(PracticeExchange.winningGainOn(session.position.withTurn(false), 45) > 0);
+    }
+
+    @Test public void unrelatedHorseMoveCannotPassJustBecauseBlackHasNoImmediateCapture() {
+        Xiangqi.Position opening = Xiangqi.Position.fromFen("5k3/9/4r4/9/9/N8/9/9/7N1/3K5 w");
+        TargetExercise puzzle = new TargetExercise(opening, 1, 79, -1, 45, new int[]{22});
+        Xiangqi.Position moved = opening.play(79, 68);
+        assertNotNull(moved);
+        assertNull(PracticeExchange.bestCapture(moved));
+        assertEquals(PracticeSequence.Result.FAILED, puzzle.new Session().play(79, 68).result);
+    }
+
+    @Test public void advisorProtectionEndsWithARealAdvisorRecapture() {
+        PracticeGroup group = PracticeGroup.of(new BeginnerCourse(), BeginnerCourse.Topic.PROTECTION).get(4);
+        for (int limit : new int[]{1, 2}) {
+            TargetExercise generated = (TargetExercise) SequenceExercises.create(group, limit, 'A',
+                    Collections.emptySet(), "", new Random(46));
+            assertTrue(PositionEditor.allowed('A', generated.victim));
+            ExerciseReview saved = ExerciseReview.sequence(group, generated);
+            TargetExercise puzzle = (TargetExercise) ExerciseReview.restore(saved.stored()).openSequence(group);
+            assertEquals(saved, ExerciseReview.sequence(group, puzzle));
+            PracticeSequence.Session session = puzzle.new Session();
+            if (limit == 2) {
+                int[] setup = session.hint();
+                assertNotNull(setup);
+                assertEquals(PracticeSequence.Result.CONTINUE, session.play(setup[0], setup[1]).result);
+                assertEquals('A', session.position.at(session.runner));
+            }
+            int[] move = session.hint();
+            assertNotNull(move);
+            assertEquals('A', session.position.at(move[0]));
+            assertTrue(puzzle.covered(session.position.play(move[0], move[1]), move[1]));
+            assertEquals(PracticeSequence.Result.SUCCESS, session.play(move[0], move[1]).result);
+        }
+    }
+
+    @Test public void rookCanProtectByBreakingACannonLine() {
+        Xiangqi.Position opening = Xiangqi.Position.fromFen("4k4/9/9/9/9/C2N4c/5R3/9/9/3K5 w");
+        TargetExercise puzzle = new TargetExercise(opening, 1, 59, -1, 45, new int[]{53});
+        assertTrue(PracticeExchange.winningGainOn(opening.withTurn(false), 45) > 0);
+        assertEquals(PracticeSequence.Result.SUCCESS, puzzle.new Session().play(59, 50).result);
+    }
+
+    @Test public void rookCanPrepareTheBlockBeforeTheCannonAdvances() {
+        Xiangqi.Position opening = Xiangqi.Position.fromFen("3k5/9/9/8c/9/1N2P4/9/4B4/3NR2C1/5K3 w");
+        TargetExercise puzzle = new TargetExercise(opening, 2, 76, -1, 46, new int[]{35, 53});
+        assertFalse(puzzle.canFinishWithin(1));
+        PracticeSequence.Session session = puzzle.new Session();
+        PracticeSequence.Snapshot start = session.snapshot();
+        assertEquals(PracticeSequence.Result.CONTINUE, session.play(76, 78).result);
+        assertEquals(53, session.replyTo);
+        PracticeSequence.Snapshot middle = session.snapshot();
+        assertEquals(PracticeSequence.Result.SUCCESS, session.play(78, 51).result);
+        assertTrue(session.finished);
+        session.restore(start);
+        assertEquals(opening, session.position);
+        assertEquals(0, session.used);
+        assertFalse(session.finished);
+        session.restore(middle);
+        assertEquals(53, session.replyTo);
+        assertEquals(78, session.runner);
+        assertEquals(PracticeSequence.Result.SUCCESS, session.play(78, 51).result);
+    }
+
+    @Test public void multiMoveRookProtectionIncludesFileDefensesAndDifferentTargets() {
+        PracticeGroup group = PracticeGroup.of(new BeginnerCourse(), BeginnerCourse.Topic.PROTECTION).get(0);
+        Random random = new Random(72);
+        boolean fileDefense = false;
+        Set<Character> victims = new HashSet<>();
+        for (int sample = 0; sample < 24; sample++) {
+            TargetExercise puzzle = (TargetExercise) SequenceExercises.create(group, 3, 'R',
+                    Collections.emptySet(), "", random);
+            victims.add(puzzle.opening.at(puzzle.victim));
+            PracticeSequence.Session session = puzzle.new Session();
+            while (!session.finished) {
+                int[] move = session.hint();
+                assertNotNull(move);
+                Xiangqi.Position after = session.position.play(move[0], move[1]);
+                if (session.play(move[0], move[1]).result == PracticeSequence.Result.SUCCESS &&
+                        move[1] % Xiangqi.WIDTH == puzzle.victim % Xiangqi.WIDTH && puzzle.covered(after, move[1])) {
+                    fileDefense = true;
+                }
+            }
+        }
+        assertTrue(fileDefense);
+        assertTrue(victims.size() >= 3);
+    }
+
+    @Test public void cannonBehindTheHorseCannotRecaptureTheRookAfterItTakesTheHorse() {
+        Xiangqi.Position opening = Xiangqi.Position.fromFen("5k3/9/9/4r4/9/9/4N4/9/6C2/3K5 w");
+        TargetExercise puzzle = new TargetExercise(opening, 2, 78, -1, 58, new int[]{31, 40});
+        PracticeSequence.Session session = puzzle.new Session();
+        assertEquals(PracticeSequence.Result.FAILED, session.play(78, 76).result);
+        assertEquals(31, session.replyFrom);
+        assertEquals(58, session.replyTo);
+        assertEquals('r', session.position.at(58));
+        assertEquals(Xiangqi.Error.CANNON_SCREEN, session.position.withTurn(true).error(76, 58));
+    }
+
+    @Test public void protectionDoesNotIgnoreAnotherExposedHorseToPlayTheScript() {
+        Xiangqi.Position opening = Xiangqi.Position.fromFen("9/4k4/9/2N6/8p/4r2N1/6C2/3K5/9/9 w");
+        TargetExercise puzzle = new TargetExercise(opening, 4, 60, -1, 29, new int[]{49, 40, 31, 34});
+        PracticeSequence.Session session = puzzle.new Session();
+        assertEquals(PracticeSequence.Result.FAILED, session.play(60, 6).result);
+        assertEquals(49, session.replyFrom);
+        assertEquals(52, session.replyTo);
+    }
+
+    @Test public void aLegalButLosingRecaptureDoesNotProtectTheHorse() {
+        Xiangqi.Position opening = Xiangqi.Position.fromFen("5k3/4r4/9/9/4p4/4N4/9/9/6R2/3K5 w");
+        Xiangqi.Position guarded = opening.play(78, 76);
+        Xiangqi.Position taken = guarded.play(40, 49);
+        assertNotNull(taken.play(76, 49));
+        assertEquals(4, PracticeExchange.winningGainOn(guarded, 49));
+        TargetExercise puzzle = new TargetExercise(opening, 2, 78, -1, 49, new int[]{40, 49});
+        assertEquals(PracticeSequence.Result.FAILED, puzzle.new Session().play(78, 76).result);
+    }
+
+    @Test public void blackThreatensTheHorseWithoutOfferingItsRookToTheCannon() {
+        Xiangqi.Position opening = Xiangqi.Position.fromFen("5k3/9/4r4/N8/9/6P2/7C1/9/9/3K5 w");
+        TargetExercise puzzle = new TargetExercise(opening, 2, 61, -1, 27, new int[]{22, 49});
+        PracticeSequence.Session session = puzzle.new Session();
+        assertEquals(PracticeSequence.Result.CONTINUE, session.play(61, 52).result);
+        assertEquals(22, session.replyFrom);
+        assertEquals(18, session.replyTo);
+        assertEquals(0, PracticeExchange.winningGainOn(session.position, 18));
+    }
+
+    @Test public void tacticalPreparationUsesARealCaptureBeforeTheScriptedAdvance() {
+        String fen = "9/4k4/9/2N6/8p/4r2N1/6C2/3K5/9/9 w";
         Xiangqi.Position opening = Xiangqi.Position.fromFen(fen);
-        Lesson capture = new Lesson("capture-checker", "吃將", 'K', VoiceCopy.START, fen, 59, 58, Lesson.Goal.MOVE);
+        Lesson fork = new Lesson("cannon-fork", "炮捉双", 'C', VoiceCopy.START, fen, 60, 6,
+                Lesson.Goal.TACTIC, null, TacticalPattern.CANNON_FORK);
+        PracticeSequence.Session play = new PatternExercise(opening, fork, 2, 49, 40).new Session();
+        play.play(60, 6);
+        assertEquals(49, play.replyFrom);
+        assertEquals(52, play.replyTo);
+        assertEquals('r', play.position.at(52));
+    }
+
+    @Test public void capturingTheCheckerCanFinishEarlyAndSoundQuietEvasionsAlsoPass() {
+        String fen = "4k4/9/9/9/4p4/9/9/9/4r4/4K4 w";
+        Xiangqi.Position opening = Xiangqi.Position.fromFen(fen);
+        Lesson capture = new Lesson("capture-checker", "吃將", 'K', VoiceCopy.START, fen, 85, 76, Lesson.Goal.ESCAPE_CHECK);
         PatternExercise exercise = new PatternExercise(opening, capture, 5, -1, -1);
-        assertEquals(PracticeSequence.Result.SUCCESS, exercise.new Session().play(59, 58).result);
+        assertEquals(PracticeSequence.Result.SUCCESS, exercise.new Session().play(85, 76).result);
         Xiangqi.Position quiet = opening.play(85, 86);
         assertNotNull(quiet);
-        assertEquals(PracticeSequence.Result.FAILED, exercise.reply(opening, quiet, 85, 86, 5).result);
+        assertEquals(PracticeSequence.Result.SUCCESS, exercise.reply(opening, quiet, 85, 86, 5).result);
     }
 
     @Test public void mateDefenseAvoidsAnImmediateWinEvenWhenTheThemedDistanceTies() {
@@ -76,7 +225,9 @@ public class PracticeSequenceTest {
                 PracticeSequence.Session session = restored.new Session();
                 int[] first = session.hint();
                 assertNotNull(group.title, first);
-                assertEquals(group.title, PracticeSequence.Result.CONTINUE, session.play(first[0], first[1]).result);
+                PracticeSequence.Result result = session.play(first[0], first[1]).result;
+                if (topic == BeginnerCourse.Topic.ESCAPES && result == PracticeSequence.Result.SUCCESS) continue;
+                assertEquals(group.title, PracticeSequence.Result.CONTINUE, result);
                 assertTrue(group.title, session.replyFrom >= 0);
                 int[] second = session.hint();
                 assertNotNull(group.title, second);
