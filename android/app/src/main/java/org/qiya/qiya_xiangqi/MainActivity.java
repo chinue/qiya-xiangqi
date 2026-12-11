@@ -73,6 +73,9 @@ public final class MainActivity extends Activity {
     private static final String SPEECH_RATE_KEY = "voice-rate";
     private static final String HINT_MINIMUM_LEVEL_KEY = "hint-minimum-level";
     private static final float[] SPEECH_RATES = {0.5f, 0.8f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f};
+    private static final String MACHINE_DELAY_KEY = "machine-delay-millis";
+    private static final int MACHINE_VOICE_MIN_DELAY = 1_600;
+    private static final int[] MACHINE_DELAYS = {200, 300, 500, 700, 1_000, 1_300, MACHINE_VOICE_MIN_DELAY, 2_000};
 
     private SystemVoice voice;
     private boolean muted;
@@ -636,6 +639,8 @@ public final class MainActivity extends Activity {
         add(body, labeledButton(R.drawable.ic_settings, "棋力参数", MINT, GREEN, this::showSearchParameters), 5);
         add(body, labeledButton(R.drawable.ic_listen, "语音倍速  ·  " + speechRateLabel(savedSpeechRate()),
                 MINT, GREEN, this::showSpeechSettings), 5);
+        add(body, labeledButton(R.drawable.ic_play, "双机对战等待时间  ·  " + machineDelayLabel(machineDelay()),
+                MINT, GREEN, this::showMachineDelaySettings), 5);
         add(body, labeledButton(R.drawable.ic_learn, "练习题量", MINT, GREEN,
                 () -> askParent(this::showPracticeSettings)), 5);
         add(body, labeledButton(R.drawable.ic_next, "多步练习步数", MINT, GREEN, this::showMultiStepSettings), 5);
@@ -842,6 +847,45 @@ public final class MainActivity extends Activity {
                     });
             option.setSelected(selected);
             add(body, option, 5);
+        }
+    }
+
+    private int machineDelay() {
+        return settings.getInt(MACHINE_DELAY_KEY, MACHINE_VOICE_MIN_DELAY);
+    }
+
+    private String machineDelayLabel(int millis) {
+        String seconds = String.format(Locale.ROOT, "%.1f 秒", millis / 1_000.0);
+        return millis < MACHINE_VOICE_MIN_DELAY ? seconds + " · 语音关闭" : seconds;
+    }
+
+    private void showMachineDelaySettings() {
+        LinearLayout body = screen();
+        addHeader(body, "双机对战等待时间", this::showSettings);
+        int current = machineDelay();
+        for (int millis : MACHINE_DELAYS) {
+            Button option = labeledButton(R.drawable.ic_play, machineDelayLabel(millis),
+                    millis == current ? MINT : 0xffffffff, GREEN, () -> selectMachineDelay(millis));
+            option.setSelected(millis == current);
+            add(body, option, 5);
+        }
+    }
+
+    private void selectMachineDelay(int millis) {
+        Runnable save = () -> {
+            settings.edit().putInt(MACHINE_DELAY_KEY, millis).apply();
+            if (millis < MACHINE_VOICE_MIN_DELAY) voice.stop();
+            showMachineDelaySettings();
+        };
+        if (millis < MACHINE_VOICE_MIN_DELAY) {
+            new AlertDialog.Builder(this)
+                    .setTitle("关闭双机对战语音？")
+                    .setMessage("等待时间低于 1.6 秒时，双机对战会自动关闭语音提示。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确定", (dialog, button) -> save.run())
+                    .show();
+        } else {
+            save.run();
         }
     }
 
@@ -1309,7 +1353,7 @@ public final class MainActivity extends Activity {
     private void queueComputerTurn() {
         if (!canComputerMove()) return;
         clock.removeCallbacks(opponentTurn);
-        if (machineMatch) clock.postDelayed(opponentTurn, 1_600);
+        if (machineMatch) clock.postDelayed(opponentTurn, machineDelay());
         else if (shortGame != null) clock.postDelayed(opponentTurn, 420);
         else clock.post(opponentTurn);
     }
@@ -1415,8 +1459,11 @@ public final class MainActivity extends Activity {
     }
 
     private void render(VoiceCopy text, boolean move) {
-        if (hasBattleReview()) battleFeedback = text;
-        if (reviewPly < 0) say(text.speech, move && !machineMatch);
+        boolean battle = hasBattleReview();
+        if (battle) battleFeedback = text;
+        if (reviewPly < 0 && (!battle || !machineMatch || machineDelay() >= MACHINE_VOICE_MIN_DELAY)) {
+            say(text.speech, move && !machineMatch);
+        }
         if (hasBattleReview()) {
             renderBattleReview();
         } else {

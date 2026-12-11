@@ -8,12 +8,12 @@
 Set-Location android
 .\gradlew.bat :app:testReleaseUnitTest :app:assembleRelease
 Set-Location ..
-adb -s <设备序列号> install -r bin/qiya-v0.5.72.apk
+adb -s <设备序列号> install -r bin/qiya-v0.5.73.apk
 ```
 
 Android SDK 可通过 `ANDROID_HOME` 或 `android/local.properties` 中的 `sdk.dir` 指定。
 
-发布构建会自动导出 `bin/qiya-v<版本号>.apk`，文件名使用 `versionName`。发布时在 `android/app/build.gradle` 一并更新 `versionName`、`versionCode` 和 `release_date`，供安装包与「关于」读取。当前构建为 `0.5.72+95`。本地试用包使用 Gradle 调试证书，发布包面向 `arm64-v8a` 设备。Gradle 从仓库内的 `android/app/src/main/cpp` 构建 HCE 并将动态库压缩进 APK，由 Android 在安装时解压。正式分发需要配置发布证书。
+发布构建会自动导出 `bin/qiya-v<版本号>.apk`，文件名使用 `versionName`。发布时在 `android/app/build.gradle` 一并更新 `versionName`、`versionCode` 和 `release_date`，供安装包与「关于」读取。当前构建为 `0.5.73+96`。本地试用包使用 Gradle 调试证书，发布包面向 `arm64-v8a` 设备。Gradle 从仓库内的 `android/app/src/main/cpp` 构建 HCE 并将动态库压缩进 APK，由 Android 在安装时解压。正式分发需要配置发布证书。
 
 同一轮改动只提交最后完成修复并通过验收的 APK，有明显缺陷的中间包仅保留在本地。Git 忽略规则不支持按大小筛选，暂存前先检查最终包的实际大小。小于 1 MB（1,000,000 字节）时，用 `git add -f` 随发布改动提交。
 
