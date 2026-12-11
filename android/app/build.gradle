@@ -11,8 +11,8 @@ android {
         applicationId 'org.qiya.qiya_xiangqi'
         minSdk 24
         targetSdk 36
-        versionCode 97
-        versionName '0.5.74'
+        versionCode 98
+        versionName '0.5.75'
         resValue 'string', 'release_date', '2026-12-11'
         ndk {
             abiFilters 'arm64-v8a'

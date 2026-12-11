@@ -856,6 +856,10 @@ public final class MainActivity extends Activity {
         return settings.getInt(MACHINE_DELAY_KEY, MACHINE_VOICE_MIN_DELAY);
     }
 
+    private boolean fastMachineMatch() {
+        return machineMatch && machineDelay() < MACHINE_VOICE_MIN_DELAY;
+    }
+
     private String machineDelayLabel(int millis) {
         String seconds = String.format(Locale.ROOT, "%.1f 秒", millis / 1_000.0);
         return millis < MACHINE_VOICE_MIN_DELAY ? seconds + " · 语音关闭" : seconds;
@@ -865,19 +869,31 @@ public final class MainActivity extends Activity {
         LinearLayout body = screen();
         addHeader(body, "双机对战等待时间", this::showSettings);
         int current = machineDelay();
-        for (int millis : MACHINE_DELAYS) {
-            Button option = labeledButton(R.drawable.ic_play, machineDelayLabel(millis),
-                    millis == current ? MINT : 0xffffffff, GREEN, () -> selectMachineDelay(millis));
+        Button[] options = new Button[MACHINE_DELAYS.length];
+        ColorStateList optionColors = new ColorStateList(
+                new int[][]{{android.R.attr.state_selected}, {}}, new int[]{MINT, 0xffffffff});
+        for (int i = 0; i < options.length; i++) {
+            int millis = MACHINE_DELAYS[i];
+            Button option = labeledButton(R.drawable.ic_play, machineDelayLabel(millis), 0xffffffff, GREEN,
+                    () -> selectMachineDelay(millis, () -> {
+                        for (int j = 0; j < options.length; j++) {
+                            options[j].setSelected(MACHINE_DELAYS[j] == millis);
+                        }
+                    }));
+            GradientDrawable surface = background(0xffffffff, 13);
+            surface.setColor(optionColors);
+            option.setBackground(new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(0x33285c47), surface, null));
+            options[i] = option;
             option.setSelected(millis == current);
             add(body, option, 5);
         }
     }
 
-    private void selectMachineDelay(int millis) {
+    private void selectMachineDelay(int millis, Runnable updateSelection) {
         Runnable save = () -> {
             settings.edit().putInt(MACHINE_DELAY_KEY, millis).apply();
-            if (millis < MACHINE_VOICE_MIN_DELAY) voice.stop();
-            showMachineDelaySettings();
+            updateSelection.run();
         };
         if (millis < MACHINE_VOICE_MIN_DELAY) {
             new AlertDialog.Builder(this)
@@ -938,7 +954,7 @@ public final class MainActivity extends Activity {
         clock.removeCallbacksAndMessages(null);
         computerRequest++;
         playingComputer = computer;
-        machineMatch = dualMachine;
+        setMachineMatch(dualMachine);
         machinePaused = true;
         playerRed = true;
         computerLevel = savedBattleLevel(false);
@@ -1447,7 +1463,7 @@ public final class MainActivity extends Activity {
         }
         boolean urgent = !capture && (check || game.outcome() != Xiangqi.Outcome.PLAYING);
         renderMove(outcome.withMove(move, game.outcome(), urgent));
-        if (capture) board.showCapture();
+        if (capture) board.showCapture(fastMachineMatch());
         queueComputerTurn();
         if (lesson != null && assessment == null) showLessonResult(true);
     }
@@ -1463,7 +1479,7 @@ public final class MainActivity extends Activity {
     private void render(VoiceCopy text, boolean move) {
         boolean battle = hasBattleReview();
         if (battle) battleFeedback = text;
-        if (reviewPly < 0 && (!battle || !machineMatch || machineDelay() >= MACHINE_VOICE_MIN_DELAY)) {
+        if (reviewPly < 0 && (!battle || !fastMachineMatch())) {
             say(text.speech, move && !machineMatch);
         }
         if (hasBattleReview()) {
@@ -1604,7 +1620,7 @@ public final class MainActivity extends Activity {
                 .setMessage(entering ? "进入后可先设置双方棋力，再开始自动对战。" : "保留棋局和已走着法。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton(entering ? "切换" : "退出", (ignored, button) -> {
-                    machineMatch = entering;
+                    setMachineMatch(entering);
                     machinePaused = true;
                     rebuildBattleForMode();
                 })
@@ -1619,15 +1635,20 @@ public final class MainActivity extends Activity {
     private void toggleBattleMode() {
         cancelComputerTurn();
         if (machineMatch) {
-            machineMatch = false;
+            setMachineMatch(false);
             playingComputer = false;
         } else if (playingComputer) {
-            machineMatch = true;
+            setMachineMatch(true);
             machinePaused = true;
         } else {
             playingComputer = true;
         }
         rebuildBattleForMode();
+    }
+
+    private void setMachineMatch(boolean enabled) {
+        machineMatch = enabled;
+        if (fastMachineMatch()) voice.stop();
     }
 
     private void toggleMachinePause() {
@@ -2006,7 +2027,7 @@ public final class MainActivity extends Activity {
             else renderMove(new VoiceCopy("轮到你啦。", played.speech + "轮到你啦。"));
             if (machineMatch) queueComputerTurn();
         }
-        if (capture) board.showCapture();
+        if (capture) board.showCapture(fastMachineMatch());
     }
 
     private void pauseMachineAtEnd() {

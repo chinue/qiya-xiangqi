@@ -49,6 +49,7 @@ final class ChessBoard extends ViewGroup {
     private Bitmap mateNotice;
     private Bitmap tacticNotice;
     private Bitmap captureNotice;
+    private boolean captureAlongsideCheck;
     private long captureUntil;
     private long noticeUntil;
     private int cellSize;
@@ -79,7 +80,7 @@ final class ChessBoard extends ViewGroup {
     void show(Xiangqi.Position position, int selected, int lastFrom, int lastTo,
             boolean playable) {
         boolean changedPosition = this.position != position || this.lastFrom != lastFrom || this.lastTo != lastTo;
-        if (editing || lastFrom < 0) captureUntil = 0;
+        if (editing || changedPosition || lastFrom < 0) captureUntil = 0;
         this.position = position;
         this.selected = selected;
         this.lastFrom = lastFrom;
@@ -91,7 +92,6 @@ final class ChessBoard extends ViewGroup {
         } else if (changedPosition) {
             boolean terminal = !position.hasLegalMove();
             if (terminal || (lastFrom >= 0 && checked >= 0)) {
-                captureUntil = 0;
                 tacticNotice = noticeImage(terminal);
                 long duration = terminal ? 2100 : 1500;
                 noticeUntil = SystemClock.uptimeMillis() + duration;
@@ -125,13 +125,14 @@ final class ChessBoard extends ViewGroup {
         return checkNotice;
     }
 
-    void showCapture() {
+    void showCapture(boolean alongsideCheck) {
         if (tacticNotice != null && tacticNotice == mateNotice) return;
         if (captureNotice == null) captureNotice = BitmapFactory.decodeResource(getResources(), R.drawable.board_capture);
         long duration = 650;
         long now = SystemClock.uptimeMillis();
         captureUntil = now + duration;
-        if (tacticNotice != null && noticeUntil > now) {
+        captureAlongsideCheck = alongsideCheck;
+        if (!alongsideCheck && tacticNotice != null && noticeUntil > now) {
             noticeUntil += duration;
             postInvalidateDelayed(noticeUntil - now);
         }
@@ -235,17 +236,32 @@ final class ChessBoard extends ViewGroup {
         if (adviceFrom >= 0 && adviceTo >= 0) drawArrow(canvas, adviceFrom, adviceTo, 0xff176a4d, true);
         long now = SystemClock.uptimeMillis();
         boolean capture = now < captureUntil;
-        Bitmap notice = capture ? captureNotice : now < noticeUntil ? tacticNotice : null;
-        if (notice != null) {
-            float width = getWidth() * (capture ? .28f : .56f);
-            float height = width * notice.getHeight() / notice.getWidth();
-            float left = (getWidth() - width) / 2;
-            float top = (getHeight() - height) / 2;
-            noticeBounds.set(left, top, left + width, top + height);
-            paint.setColor(0xffffffff);
-            paint.setFilterBitmap(true);
-            canvas.drawBitmap(notice, null, noticeBounds, paint);
+        Bitmap tactic = now < noticeUntil ? tacticNotice : null;
+        float centerY = getHeight() / 2f;
+        if (capture && captureAlongsideCheck && tactic != null) {
+            float captureY = centerY + (noticeHeight(tactic, .56f) + noticeHeight(captureNotice, .28f)) / 2;
+            drawNotice(canvas, tactic, .56f, centerY);
+            drawNotice(canvas, captureNotice, .28f, captureY);
+        } else if (capture) {
+            drawNotice(canvas, captureNotice, .28f, centerY);
+        } else if (tactic != null) {
+            drawNotice(canvas, tactic, .56f, centerY);
         }
+    }
+
+    private float noticeHeight(Bitmap notice, float widthFraction) {
+        return getWidth() * widthFraction * notice.getHeight() / notice.getWidth();
+    }
+
+    private void drawNotice(Canvas canvas, Bitmap notice, float widthFraction, float centerY) {
+        float width = getWidth() * widthFraction;
+        float height = noticeHeight(notice, widthFraction);
+        float left = (getWidth() - width) / 2;
+        float top = centerY - height / 2;
+        noticeBounds.set(left, top, left + width, top + height);
+        paint.setColor(0xffffffff);
+        paint.setFilterBitmap(true);
+        canvas.drawBitmap(notice, null, noticeBounds, paint);
     }
 
     private void drawCoordinates(Canvas canvas) {
