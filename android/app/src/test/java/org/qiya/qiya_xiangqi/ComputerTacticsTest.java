@@ -46,7 +46,7 @@ public class ComputerTacticsTest {
         assertEquals(18, HceComputerPlayer.labels().length);
         assertEquals("博士", HceComputerPlayer.label(HceComputerPlayer.PROVINCIAL - 1));
         assertEquals(new ComputerPlayer.Parameters(20, 1, 90), HceComputerPlayer.defaults(0));
-        assertEquals(new ComputerPlayer.Parameters(20, 60, 550_000), HceComputerPlayer.defaults(top));
+        assertEquals(new ComputerPlayer.Parameters(20, 60, 6_000_000), HceComputerPlayer.defaults(top));
         assertEquals(10_000, HceComputerPlayer.baseTimeoutMillis(top));
         for (int level = 1; level <= top; level++) {
             var previous = HceComputerPlayer.defaults(level - 1);

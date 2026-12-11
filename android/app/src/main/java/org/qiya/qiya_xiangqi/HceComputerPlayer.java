@@ -29,14 +29,14 @@ final class HceComputerPlayer {
             12, 12, Integer.MAX_VALUE, 24, Integer.MAX_VALUE, Integer.MAX_VALUE
     };
     private static final int[] DEPTHS = {
-            1, 1, 1, 1, 1, 1, 1, 2, 3, 6, 7, 8, 9, 10, 10, 12, 19, 60
+            1, 1, 1, 1, 1, 1, 1, 2, 3, 6, 7, 8, 9, 10, 10, 20, 34, 60
     };
     private static final int[] NODES = {
             90, 90, 96, 108, 120, 125, 150, 175, 420, 1250, 1600, 2200,
-            2900, 4700, 6055, 12200, 125000, 550000
+            2900, 4700, 6055, 210_000, 2_700_000, 6_000_000
     };
     private static final int[] TIMEOUT_MS = {
-            20, 20, 20, 20, 20, 49, 59, 71, 85, 102, 122, 146, 175, 209, 250, 300, 2400, 10000
+            20, 20, 20, 20, 20, 49, 59, 71, 85, 102, 122, 146, 175, 209, 250, 1000, 5000, 10000
     };
     private static final String PIECES = "kabnrcp";
     private static final int[] COUNTS = {1, 2, 2, 2, 2, 2, 5};
