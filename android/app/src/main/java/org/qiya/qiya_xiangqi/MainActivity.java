@@ -75,7 +75,9 @@ public final class MainActivity extends Activity {
     private static final float[] SPEECH_RATES = {0.5f, 0.8f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f};
     private static final String MACHINE_DELAY_KEY = "machine-delay-millis";
     private static final int MACHINE_VOICE_MIN_DELAY = 1_600;
-    private static final int[] MACHINE_DELAYS = {200, 300, 500, 700, 1_000, 1_300, MACHINE_VOICE_MIN_DELAY, 2_000};
+    private static final int[] MACHINE_DELAYS = {
+            100, 200, 300, 500, 700, 1_000, 1_300, MACHINE_VOICE_MIN_DELAY, 2_000
+    };
 
     private SystemVoice voice;
     private boolean muted;
