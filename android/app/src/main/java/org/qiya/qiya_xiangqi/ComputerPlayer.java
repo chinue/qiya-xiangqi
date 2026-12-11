@@ -16,7 +16,7 @@ final class ComputerPlayer {
     private static final int ROOK_CANNON_NODES = 1_400_000;
     private static final int MAX_POSITIONAL_BONUS = 80;
     static final int MAX_SKILL = 20;
-    static final int MAX_DEPTH = 60;
+    static final int MAX_DEPTH = 245;
     private static final int EXACT = 0, LOWER = 1, UPPER = 2;
     private static final String[] LABELS = {"一年级", "二年级", "三年级", "四年级", "五年级", "六年级",
             "初一", "初二", "初三", "高一", "高二", "高三", "大学"};

@@ -12,7 +12,7 @@ final class Xiangqi {
 
     enum Error { OK, UNAVAILABLE, OCCUPIED, PATTERN, BLOCKED, HORSE_LEG,
         ELEPHANT_EYE, CANNON_SCREEN, KING_EXPOSED }
-    enum Outcome { PLAYING, CHECKMATE, STALEMATE, REPETITION, REPETITION_LOSS }
+    enum Outcome { PLAYING, CHECKMATE, STALEMATE, REPETITION, REPETITION_LOSS, NO_CAPTURE_DRAW, MOVE_LIMIT }
 
     static int cell(int file, int rank) { return rank * WIDTH + file; }
     static boolean inBoard(int at) { return at >= 0 && at < CELLS; }
@@ -388,24 +388,32 @@ final class Xiangqi {
             final boolean red;
             final String notation;
             final Position after;
+            final int quietPlies;
 
-            Ply(Position before, int from, int to, Position after) {
+            Ply(Position before, int from, int to, Position after, int quietPlies) {
                 this.from = from;
                 this.to = to;
                 this.red = before.redTurn;
                 this.notation = MoveNotation.format(before, from, to);
                 this.after = after;
+                this.quietPlies = quietPlies;
             }
         }
 
         private final List<Ply> moves = new ArrayList<>();
         private final Position initial;
+        private final boolean battleLimits;
         private Position position;
         private Outcome outcome = Outcome.PLAYING;
         private Repetition.Ruling ruling;
 
         Game(String fen) {
+            this(fen, false);
+        }
+
+        Game(String fen, boolean battleLimits) {
             initial = Position.fromFen(fen);
+            this.battleLimits = battleLimits;
             update(initial);
         }
 
@@ -456,7 +464,8 @@ final class Xiangqi {
             if (ply < moves.size()) {
                 moves.subList(ply, moves.size()).clear();
             }
-            moves.add(new Ply(before, from, to, next));
+            int quiet = before.at(to) != 0 ? 0 : ply == 0 ? 1 : moveAt(ply).quietPlies + 1;
+            moves.add(new Ply(before, from, to, next, quiet));
             update(next);
             return true;
         }
@@ -470,11 +479,17 @@ final class Xiangqi {
                 return;
             }
             int twice = Repetition.start(this::positionAt, moves.size(), 1);
-            if (twice < 0) return;
-            int third = Repetition.start(this::positionAt, moves.size(), 2);
-            ruling = Repetition.assess(this::positionAt, third < 0 ? twice : third, moves.size());
-            if (third >= 0) {
-                outcome = ruling.attack == Repetition.Attack.IDLE ? Outcome.REPETITION : Outcome.REPETITION_LOSS;
+            if (twice >= 0) {
+                int third = Repetition.start(this::positionAt, moves.size(), 2);
+                ruling = Repetition.assess(this::positionAt, third < 0 ? twice : third, moves.size());
+                if (third >= 0) {
+                    outcome = ruling.attack == Repetition.Attack.IDLE ? Outcome.REPETITION : Outcome.REPETITION_LOSS;
+                    return;
+                }
+            }
+            if (battleLimits && plyCount() > 0) {
+                if (moveAt(plyCount()).quietPlies >= 120) outcome = Outcome.NO_CAPTURE_DRAW;
+                else if (plyCount() >= 500) outcome = Outcome.MOVE_LIMIT;
             }
         }
     }

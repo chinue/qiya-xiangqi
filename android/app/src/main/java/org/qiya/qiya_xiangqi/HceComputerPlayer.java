@@ -17,33 +17,32 @@ final class HceComputerPlayer {
     private static final AtomicInteger ACTIVE_SEARCHES = new AtomicInteger();
     private static final AtomicBoolean LOGGED_NATIVE = new AtomicBoolean();
     static final int DEFAULT = ComputerPlayer.DEFAULT;
-    static final int PROVINCIAL = ComputerPlayer.HIGHEST + 3;
+    static final int PROVINCIAL = ComputerPlayer.HIGHEST + 1;
     static final int WORLD = PROVINCIAL + 1;
     static final int HIGHEST = WORLD + 1;
     private static final String[] LABELS = Arrays.copyOf(ComputerPlayer.labels(), HIGHEST + 1);
     private static final int FIRST_GRADE_ELO = 1000;
-    private static final int ELO_STEP = 80;
-    private static final int FIRST_GUIDED_GRADE = 2;
-    private static final int[] GUIDED_CANDIDATES = {2, 3, 4, 2, 22, 16};
-    private static final int[] GUIDED_SCORE_GAPS = {
-            12, 12, Integer.MAX_VALUE, 24, Integer.MAX_VALUE, Integer.MAX_VALUE
-    };
+    private static final int ELO_STEP = 100;
+    private static final int FIRST_HCE_GRADE = 2;
+    private static final double[] JAVA_MEDIAN_MS = {227, 127};
     private static final int[] DEPTHS = {
-            1, 1, 1, 1, 1, 1, 1, 2, 3, 6, 7, 8, 9, 10, 10, 20, 34, 60
+            9, 8, 14, 15, 16, 17, 17, 18, 25, 20, 21, 25, 23, 23, 37, 100
     };
     private static final int[] NODES = {
-            90, 90, 96, 108, 120, 125, 150, 175, 420, 1250, 1600, 2200,
-            2900, 4700, 6055, 210_000, 2_700_000, 6_000_000
+            52_000, 26_000, 4_500, 6_400, 9_000, 12_500, 13_000, 18_500, 22_000, 38_000,
+            55_000, 66_500, 115_000, 420_000, 3_500_000, 10_000_000
     };
     private static final int[] TIMEOUT_MS = {
-            20, 20, 20, 20, 20, 49, 59, 71, 85, 102, 122, 146, 175, 209, 250, 1000, 5000, 10000
+            350, 350, 60, 60, 60, 60, 60, 60, 60, 63, 92, 111, 192, 1_500, 5_000, 15_000
+    };
+    // Fit from the 1,800-game paired-opening validation with Cyclone 2007C anchored at 2600.
+    private static final int[] CALIBRATED_ELO = {
+            870, 880, 1030, 1237, 1339, 1465, 1472, 1622, 1684, 1846, 1977, 2012, 2145, 2485, 2756, 2831
     };
     private static final String PIECES = "kabnrcp";
     private static final int[] COUNTS = {1, 2, 2, 2, 2, 2, 5};
 
     static {
-        LABELS[PROVINCIAL - 2] = "硕士";
-        LABELS[PROVINCIAL - 1] = "博士";
         LABELS[PROVINCIAL] = "省冠";
         LABELS[WORLD] = "国冠";
         LABELS[HIGHEST] = "超国冠";
@@ -54,29 +53,30 @@ final class HceComputerPlayer {
     static String label(int level) { return LABELS[level]; }
     static String[] labels() { return LABELS.clone(); }
 
+    static int fromPreviousGrade(int level) {
+        if (level <= ComputerPlayer.HIGHEST) return Math.max(0, level);
+        if (level < ComputerPlayer.HIGHEST + 3) return ComputerPlayer.HIGHEST;
+        return Math.min(HIGHEST, level - 2);
+    }
+
     static ComputerPlayer.Parameters defaults(int level) {
         return searchBudget(DEPTHS[level], NODES[level]);
     }
 
     static int referenceElo(int level, ComputerPlayer.Parameters parameters) {
         if (!parameters.equals(defaults(level))) return 0;
-        if (level == HIGHEST) return 3200;
+        if (level == HIGHEST) return calibratedElo(level, parameters);
         if (level == WORLD) return 2700;
-        if (level == PROVINCIAL) return 2300;
+        if (level == PROVINCIAL) return 2400;
         return FIRST_GRADE_ELO + level * ELO_STEP;
     }
 
-    static boolean usesBeginnerEvaluation(int level, ComputerPlayer.Parameters parameters) {
-        return level < FIRST_GUIDED_GRADE && parameters.equals(defaults(level));
+    static int calibratedElo(int level, ComputerPlayer.Parameters parameters) {
+        return parameters.equals(defaults(level)) ? CALIBRATED_ELO[level] : 0;
     }
 
-    static boolean usesGuidedSearch(int level, ComputerPlayer.Parameters parameters) {
-        return level >= FIRST_GUIDED_GRADE && level < FIRST_GUIDED_GRADE + GUIDED_CANDIDATES.length
-                && parameters.equals(defaults(level));
-    }
-
-    static int guidedCandidateLimit(int level) {
-        return GUIDED_CANDIDATES[level - FIRST_GUIDED_GRADE];
+    static boolean usesJavaSearch(int level, ComputerPlayer.Parameters parameters) {
+        return level < FIRST_HCE_GRADE && parameters.equals(defaults(level));
     }
 
     static ComputerPlayer.Parameters interpolateGrade(int level, ComputerPlayer.Parameters first,
@@ -99,6 +99,7 @@ final class HceComputerPlayer {
     }
 
     static double estimatedMillis(SharedPreferences settings, int level, ComputerPlayer.Parameters parameters) {
+        if (usesJavaSearch(level, parameters)) return JAVA_MEDIAN_MS[level];
         return Math.min(1000.0 * parameters.nodes() / nodesPerSecond(settings),
                 timeBudgetMillis(settings, level));
     }
@@ -146,20 +147,8 @@ final class HceComputerPlayer {
         int win = immediateWin(current, legal, cancelled);
         if (cancelled.getAsBoolean()) return null;
         if (win >= 0) return unpack(win);
-        if (usesBeginnerEvaluation(level, parameters)) {
-            int move = BeginnerPlayer.choose(current, legal, level, cancelled);
-            return move < 0 || cancelled.getAsBoolean() ? null : unpack(move);
-        }
-        int guidedFallback = -1;
-        if (usesGuidedSearch(level, parameters)) {
-            int scoreGap = GUIDED_SCORE_GAPS[level - FIRST_GUIDED_GRADE];
-            int evaluationLevel = Math.min(level, BeginnerPlayer.LEVELS - 1);
-            legal = BeginnerPlayer.shortlist(current, legal, evaluationLevel,
-                    guidedCandidateLimit(level), scoreGap, cancelled);
-            if (cancelled.getAsBoolean() || legal.length == 0) return null;
-            if (legal.length == 1) return unpack(legal[0]);
-            guidedFallback = legal[0];
-            Arrays.sort(legal);
+        if (usesJavaSearch(level, parameters)) {
+            return fallback.choose(timeline, level, parameters, Math.min(timeoutMillis, baseTimeoutMillis(level)), cancelled);
         }
         ACTIVE_SEARCHES.incrementAndGet();
         try {
@@ -172,20 +161,13 @@ final class HceComputerPlayer {
                     return unpack(move);
                 }
             }
-            return fallback(timeline, fallbackLevel, parameters, timeoutMillis, guidedFallback, cancelled);
+            return fallback.choose(timeline, fallbackLevel, parameters, timeoutMillis, cancelled);
         } catch (LinkageError unavailable) {
             Log.w(TAG, "Native search unavailable", unavailable);
-            return fallback(timeline, fallbackLevel, parameters, timeoutMillis, guidedFallback, cancelled);
+            return fallback.choose(timeline, fallbackLevel, parameters, timeoutMillis, cancelled);
         } finally {
             ACTIVE_SEARCHES.decrementAndGet();
         }
-    }
-
-    private int[] fallback(Xiangqi.Position[] timeline, int level, ComputerPlayer.Parameters parameters,
-                           int timeoutMillis, int guidedMove, BooleanSupplier cancelled) {
-        if (cancelled.getAsBoolean()) return null;
-        if (guidedMove >= 0) return unpack(guidedMove);
-        return fallback.choose(timeline, level, parameters, timeoutMillis, cancelled);
     }
 
     private static int immediateWin(Xiangqi.Position position, int[] legal, BooleanSupplier cancelled) {

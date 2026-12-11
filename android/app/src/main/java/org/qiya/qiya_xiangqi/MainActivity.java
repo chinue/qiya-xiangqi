@@ -174,6 +174,7 @@ public final class MainActivity extends Activity {
         }
         // Keep the original preference file so saved battle choices survive upgrades.
         settings = getSharedPreferences("battle-settings", MODE_PRIVATE);
+        migrateBattleGrades();
         voice = new SystemVoice(this, savedSpeechRate(), () -> {
             voiceUnavailable = true;
             updateVoiceNotice();
@@ -217,6 +218,7 @@ public final class MainActivity extends Activity {
             state.putBoolean("restart-pending", restartPending);
             state.putBoolean("player-red", playerRed);
             state.putInt("grade-level", computerLevel);
+            state.putBoolean("short-grade-list", true);
             state.putInt("red-machine-grade-level", redMachineLevel);
             state.putInt("black-machine-grade-level", blackMachineLevel);
             state.putInt("review-ply", reviewPly);
@@ -414,6 +416,15 @@ public final class MainActivity extends Activity {
                     state.getInt("machine-grade-level", savedMachineLevel(true)));
             blackMachineLevel = state.getInt("black-machine-grade-level",
                     state.getInt("machine-grade-level", savedMachineLevel(false)));
+            if (!state.getBoolean("short-grade-list")) {
+                if (state.containsKey("grade-level")) computerLevel = HceComputerPlayer.fromPreviousGrade(computerLevel);
+                if (state.containsKey("red-machine-grade-level") || state.containsKey("machine-grade-level")) {
+                    redMachineLevel = HceComputerPlayer.fromPreviousGrade(redMachineLevel);
+                }
+                if (state.containsKey("black-machine-grade-level") || state.containsKey("machine-grade-level")) {
+                    blackMachineLevel = HceComputerPlayer.fromPreviousGrade(blackMachineLevel);
+                }
+            }
             resetGame();
             int[] moves = state.getIntArray("moves");
             for (int move : moves) {
@@ -694,16 +705,17 @@ public final class MainActivity extends Activity {
         addHeader(body, HceComputerPlayer.label(level) + "棋力参数", this::showSearchParameters);
         ComputerPlayer.Parameters current = searchParameters(level);
         add(body, text(searchEstimate(level, current), 15, GREEN, false), 6);
-        add(body, text("目标分以旧版限强档为参照，自定义参数需另测。", 14, GREEN, false), 6);
-        if (HceComputerPlayer.usesBeginnerEvaluation(level, current)) {
-            add(body, text("本档用一步评估，棋力由吃子和风险评分决定。修改深度或节点后改用 HCE 搜索。此处时间为预算估算。", 14, GREEN, false), 6);
-        } else if (HceComputerPlayer.usesGuidedSearch(level, current)) {
-            add(body, text("HCE 复核一步评估排名靠前的着法，最多 " +
-                    HceComputerPlayer.guidedCandidateLimit(level) + " 着。修改搜索参数后搜索全部合法着。", 14, GREEN, false), 6);
+        add(body, text("等级分以象棋旋风 2007C 的 2600 分为基准。自定义参数需另测。", 14, GREEN, false), 6);
+        int calibratedElo = HceComputerPlayer.calibratedElo(level, current);
+        if (calibratedElo > 0 && level != HceComputerPlayer.HIGHEST) {
+            add(body, text("对测估算 " + calibratedElo + " Elo", 14, GREEN, false), 6);
+        }
+        if (HceComputerPlayer.usesJavaSearch(level, current)) {
+            add(body, text("本档使用 Java 引擎搜索，耗时为真机样本参考值。修改参数后使用皮卡鱼 HCE。", 14, GREEN, false), 6);
         } else {
             add(body, text("HCE 搜索全部合法着。", 14, GREEN, false), 6);
         }
-        EditText depth = addSearchParameterInput(body, "搜索深度（1–60）", current.depth());
+        EditText depth = addSearchParameterInput(body, "搜索深度（1–" + ComputerPlayer.MAX_DEPTH + "）", current.depth());
         EditText nodes = addSearchParameterInput(body, "搜索节点上限", current.nodes());
         add(body, labeledButton(R.drawable.ic_confirm, "保存", GREEN, 0xffffffff, () -> {
             int depthValue = enteredNumber(depth);
@@ -732,11 +744,14 @@ public final class MainActivity extends Activity {
 
     private String searchEstimate(int level, ComputerPlayer.Parameters parameters) {
         int elo = HceComputerPlayer.referenceElo(level, parameters);
-        String rating = elo == 0 ? "Elo 未测" : "目标 " + elo + " Elo";
+        String rating = elo == 0 ? "Elo 未测" :
+                (level == HceComputerPlayer.HIGHEST ? "估算 " : "目标 ") + elo + " Elo";
+        boolean javaSearch = HceComputerPlayer.usesJavaSearch(level, parameters);
         double millis = HceComputerPlayer.estimatedMillis(settings, level, parameters);
+        int timeout = javaSearch ? HceComputerPlayer.baseTimeoutMillis(level) :
+                HceComputerPlayer.timeBudgetMillis(settings, level);
         return rating + " • 深度 " + parameters.depth() + " • " + parameters.nodes() + " 节点" +
-                " • 每步约 " + searchDuration(millis) + " • 上限 " +
-                searchDuration(HceComputerPlayer.timeBudgetMillis(settings, level));
+                " • 每步约 " + searchDuration(millis) + " • 上限 " + searchDuration(timeout);
     }
 
     private String searchDuration(double millis) {
@@ -1334,7 +1349,7 @@ public final class MainActivity extends Activity {
     private void resetGame() {
         String fen = shortGame != null ? shortGame.openingFen :
                 lesson == null ? battleFen : lesson.fen;
-        game = new Xiangqi.Game(fen);
+        game = new Xiangqi.Game(fen, lesson == null && shortGame == null);
         selected = lastFrom = lastTo = -1;
         completed = false;
         reviewPly = -1;
@@ -2057,6 +2072,8 @@ public final class MainActivity extends Activity {
             case STALEMATE: return new VoiceCopy("困毙，" + winner);
             case REPETITION: return VoiceCopy.REPETITION_DRAW;
             case REPETITION_LOSS: return repetitionLoss(finished);
+            case NO_CAPTURE_DRAW: return VoiceCopy.NO_CAPTURE_DRAW;
+            case MOVE_LIMIT: return VoiceCopy.MOVE_LIMIT;
             default: throw new IllegalStateException("Game is still in progress");
         }
     }
@@ -2139,6 +2156,28 @@ public final class MainActivity extends Activity {
 
     private String battleLevelKey(boolean dualMachine) {
         return dualMachine ? "machine-grade" : "human-grade";
+    }
+
+    private void migrateBattleGrades() {
+        String migrated = "short-grade-list";
+        if (settings.getBoolean(migrated, false)) return;
+        SharedPreferences.Editor edit = settings.edit();
+        for (String key : new String[]{battleLevelKey(false), battleLevelKey(true),
+                defaultLevelKey(false), defaultLevelKey(true), machineLevelKey(true),
+                machineLevelKey(false), HINT_MINIMUM_LEVEL_KEY}) {
+            if (settings.contains(key)) edit.putInt(key, HceComputerPlayer.fromPreviousGrade(settings.getInt(key, 0)));
+        }
+        String[] suffixes = {"depth", "nodes", "skill"};
+        for (int index = HceComputerPlayer.PROVINCIAL; index <= HceComputerPlayer.HIGHEST + 2; index++) {
+            for (String suffix : suffixes) edit.remove("search." + index + "." + suffix);
+        }
+        for (int grade = HceComputerPlayer.PROVINCIAL; grade <= HceComputerPlayer.HIGHEST; grade++) {
+            for (String suffix : suffixes) {
+                String oldKey = "search." + (grade + 2) + "." + suffix;
+                if (settings.contains(oldKey)) edit.putInt("search." + grade + "." + suffix, settings.getInt(oldKey, 0));
+            }
+        }
+        edit.putBoolean(migrated, true).apply();
     }
 
     private String defaultLevelKey(boolean dualMachine) {

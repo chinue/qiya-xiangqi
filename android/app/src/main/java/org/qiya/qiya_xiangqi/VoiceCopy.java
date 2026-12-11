@@ -128,6 +128,8 @@ final class VoiceCopy {
 
     static final VoiceCopy RESET_BOARD = new VoiceCopy("棋盘已重摆。", "棋盘已崇摆。");
     static final VoiceCopy REPETITION_DRAW = new VoiceCopy("三次重复局面，判和。");
+    static final VoiceCopy NO_CAPTURE_DRAW = new VoiceCopy("连续 60 回合无吃子，判和。", "本局判和。");
+    static final VoiceCopy MOVE_LIMIT = new VoiceCopy("已到 250 回合上限，本局未决。", "本局结束。");
     static final VoiceCopy START = new VoiceCopy("红方先走。");
     static final VoiceCopy SUCCESS = new VoiceCopy("走对了，学会这一招啦！");
     static final VoiceCopy TRY_AGAIN = new VoiceCopy("这步能走，试试题目里的走法。");

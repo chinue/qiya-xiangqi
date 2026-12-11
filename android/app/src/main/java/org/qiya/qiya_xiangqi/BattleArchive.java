@@ -100,8 +100,10 @@ final class BattleArchive {
         File file = new File(folder(mode), name + EXTENSION);
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
             if (in.readInt() != FORMAT) throw new IOException("Unknown battle record format");
-            Xiangqi.Game game = new Xiangqi.Game(PositionCodec.restoreFen(in.readUTF()));
+            String fen = PositionCodec.restoreFen(in.readUTF());
             Xiangqi.Outcome expected = Xiangqi.Outcome.valueOf(in.readUTF());
+            Xiangqi.Game game = new Xiangqi.Game(fen,
+                    expected == Xiangqi.Outcome.NO_CAPTURE_DRAW || expected == Xiangqi.Outcome.MOVE_LIMIT);
             int moves = in.readInt();
             if (moves <= 0 || moves > file.length() / 2 || expected == Xiangqi.Outcome.PLAYING) {
                 throw new IOException("Invalid completed battle");

@@ -7,7 +7,10 @@ import org.junit.rules.TemporaryFolder;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 
 import static org.junit.Assert.*;
 import static org.qiya.qiya_xiangqi.Xiangqi.cell;
@@ -49,6 +52,44 @@ public class BattleArchiveTest {
         Files.write(file, java.util.Arrays.copyOf(data, data.length - 1));
         assertThrows(IOException.class, () -> archive.open(mode, second));
         assertEquals(game.outcome(), archive.open(mode, first).outcome());
+    }
+
+    @Test public void noCaptureDrawResetsOnCaptureAndSurvivesArchiveReplay() throws IOException {
+        Xiangqi.Game game = new Xiangqi.Game(Xiangqi.INITIAL_FEN, true);
+        assertTrue(game.play(cell(0, 6), cell(0, 5)));
+        assertTrue(game.play(cell(0, 3), cell(0, 4)));
+        assertTrue(game.play(cell(0, 5), cell(0, 4)));
+        assertEquals(0, game.moveAt(3).quietPlies);
+
+        Random random = new Random(77);
+        HashSet<Long> seen = new HashSet<>();
+        seen.add(game.position().searchKey);
+        for (int quiet = 1; quiet <= 120; quiet++) {
+            var pos = game.position();
+            var choices = new ArrayList<int[]>();
+            for (int from = 0; from < Xiangqi.CELLS; from++) {
+                if (!pos.canSelect(from)) continue;
+                for (int to : pos.candidateSquares(from)) {
+                    if (pos.at(to) != 0) continue;
+                    var next = pos.play(from, to);
+                    if (next != null && !next.inCheck(next.redTurn) && next.hasLegalMove()
+                            && !seen.contains(next.searchKey)) {
+                        choices.add(new int[]{from, to});
+                    }
+                }
+            }
+            assertFalse(choices.isEmpty());
+            int[] move = choices.get(random.nextInt(choices.size()));
+            assertTrue(game.play(move[0], move[1]));
+            seen.add(game.position().searchKey);
+            assertEquals(quiet < 120 ? Xiangqi.Outcome.PLAYING : Xiangqi.Outcome.NO_CAPTURE_DRAW, game.outcome());
+        }
+        BattleArchive archive = new BattleArchive(temporary.getRoot());
+        var mode = BattleArchive.Mode.COMPUTER_COMPUTER;
+        String name = archive.save(mode, game, 1_800_000_000_000L);
+        assertEquals(Xiangqi.Outcome.NO_CAPTURE_DRAW, archive.open(mode, name).outcome());
+        assertEquals("本局判为平局。", VoiceCopy.forSynthesis(VoiceCopy.NO_CAPTURE_DRAW.speech));
+        assertEquals("本局结束。", VoiceCopy.forSynthesis(VoiceCopy.MOVE_LIMIT.speech));
     }
 
     private static Xiangqi.Game finishedGame() {
