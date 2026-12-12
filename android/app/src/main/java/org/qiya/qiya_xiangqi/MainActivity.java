@@ -710,11 +710,7 @@ public final class MainActivity extends Activity {
         if (calibratedElo > 0 && level != HceComputerPlayer.HIGHEST) {
             add(body, text("对测估算 " + calibratedElo + " Elo", 14, GREEN, false), 6);
         }
-        if (HceComputerPlayer.usesJavaSearch(level, current)) {
-            add(body, text("本档使用 Java 引擎搜索，耗时为真机样本参考值。修改参数后使用皮卡鱼 HCE。", 14, GREEN, false), 6);
-        } else {
-            add(body, text("HCE 搜索全部合法着。", 14, GREEN, false), 6);
-        }
+        add(body, text("先检查一步将死或困毙，再由皮卡鱼 HCE 搜索合法着。", 14, GREEN, false), 6);
         EditText depth = addSearchParameterInput(body, "搜索深度（1–" + ComputerPlayer.MAX_DEPTH + "）", current.depth());
         EditText nodes = addSearchParameterInput(body, "搜索节点上限", current.nodes());
         add(body, labeledButton(R.drawable.ic_confirm, "保存", GREEN, 0xffffffff, () -> {
@@ -746,10 +742,8 @@ public final class MainActivity extends Activity {
         int elo = HceComputerPlayer.referenceElo(level, parameters);
         String rating = elo == 0 ? "Elo 未测" :
                 (level == HceComputerPlayer.HIGHEST ? "估算 " : "目标 ") + elo + " Elo";
-        boolean javaSearch = HceComputerPlayer.usesJavaSearch(level, parameters);
         double millis = HceComputerPlayer.estimatedMillis(settings, level, parameters);
-        int timeout = javaSearch ? HceComputerPlayer.baseTimeoutMillis(level) :
-                HceComputerPlayer.timeBudgetMillis(settings, level);
+        int timeout = HceComputerPlayer.timeBudgetMillis(settings, level);
         return rating + " • 深度 " + parameters.depth() + " • " + parameters.nodes() + " 节点" +
                 " • 每步约 " + searchDuration(millis) + " • 上限 " + searchDuration(timeout);
     }

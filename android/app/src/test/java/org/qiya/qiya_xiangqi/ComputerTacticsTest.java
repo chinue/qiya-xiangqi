@@ -6,13 +6,6 @@ import static org.junit.Assert.*;
 import static org.qiya.qiya_xiangqi.Xiangqi.cell;
 
 public class ComputerTacticsTest {
-    @Test public void firstTwoDefaultsUseJavaAndCustomBudgetsUseHce() {
-        for (int grade = 0; grade <= HceComputerPlayer.HIGHEST; grade++) {
-            assertEquals(grade < 2, HceComputerPlayer.usesJavaSearch(grade, HceComputerPlayer.defaults(grade)));
-            assertFalse(HceComputerPlayer.usesJavaSearch(grade, HceComputerPlayer.searchBudget(2, 250)));
-        }
-    }
-
     @Test public void beginnerShortlistKeepsTheTwoBestDistinctLegalCandidates() {
         Xiangqi.Position position = Xiangqi.Position.fromFen(Xiangqi.INITIAL_FEN);
         int[] legal = HceComputerPlayer.legalMoves(position, new Xiangqi.Position[]{position});
@@ -30,20 +23,20 @@ public class ComputerTacticsTest {
         assertArrayEquals(new int[]{cell(1, 4) * Xiangqi.CELLS + cell(2, 4)}, ranked);
     }
 
-    @Test public void hceGradesKeepBestMoveSelectionAndIncreaseNodeBudgets() {
+    @Test public void hceGradesKeepBestMoveSelectionAndProgressByDepth() {
         int top = HceComputerPlayer.HIGHEST;
         assertEquals(16, HceComputerPlayer.labels().length);
         assertEquals("大学", HceComputerPlayer.label(HceComputerPlayer.PROVINCIAL - 1));
-        assertEquals(new ComputerPlayer.Parameters(20, 9, 52_000), HceComputerPlayer.defaults(0));
-        assertEquals(new ComputerPlayer.Parameters(20, 8, 26_000), HceComputerPlayer.defaults(1));
-        assertEquals(new ComputerPlayer.Parameters(20, 100, 10_000_000), HceComputerPlayer.defaults(top));
-        assertEquals(15_000, HceComputerPlayer.baseTimeoutMillis(top));
-        for (int level = 3; level <= top; level++) {
+        assertEquals(new ComputerPlayer.Parameters(20, 37, 3_500_000), HceComputerPlayer.defaults(HceComputerPlayer.WORLD));
+        assertEquals(5_000, HceComputerPlayer.baseTimeoutMillis(HceComputerPlayer.WORLD));
+        assertEquals(new ComputerPlayer.Parameters(20, 60, 80_000_000), HceComputerPlayer.defaults(top));
+        assertEquals(60_000, HceComputerPlayer.baseTimeoutMillis(top));
+        for (int level = 1; level <= top; level++) {
             var previous = HceComputerPlayer.defaults(level - 1);
             var current = HceComputerPlayer.defaults(level);
             assertEquals(20, current.skill());
-            assertTrue(previous.nodes() < current.nodes());
-            assertTrue(HceComputerPlayer.baseTimeoutMillis(level - 1) <= HceComputerPlayer.baseTimeoutMillis(level));
+            assertTrue(previous.depth() <= current.depth());
+            if (previous.depth() == current.depth()) assertTrue(previous.nodes() < current.nodes());
         }
         var filled = HceComputerPlayer.interpolateGrade(3, new ComputerPlayer.Parameters(0, 1, 180),
                 new ComputerPlayer.Parameters(7, 21, 125_000));
@@ -56,8 +49,8 @@ public class ComputerTacticsTest {
         assertEquals("超国冠", HceComputerPlayer.label(HceComputerPlayer.HIGHEST));
         for (int level = 0; level <= HceComputerPlayer.HIGHEST; level++) {
             var defaults = HceComputerPlayer.defaults(level);
-            int expected = level < HceComputerPlayer.PROVINCIAL ? 1000 + 100 * level :
-                    level == HceComputerPlayer.PROVINCIAL ? 2400 : level == HceComputerPlayer.WORLD ? 2700 : 2831;
+            int expected = level <= HceComputerPlayer.PROVINCIAL ? 100 + 170 * level :
+                    level == HceComputerPlayer.WORLD ? 2700 : HceComputerPlayer.calibratedElo(level, defaults);
             assertEquals(expected, HceComputerPlayer.referenceElo(level, defaults));
             assertTrue(HceComputerPlayer.calibratedElo(level, defaults) > 0);
             var custom = HceComputerPlayer.searchBudget(defaults.depth(), defaults.nodes() + 1);
@@ -74,14 +67,18 @@ public class ComputerTacticsTest {
         }
     }
 
-    @Test public void beginnerEvaluationSelectsAnObviousCaptureConsistently() {
+    @Test public void javaSearchSelectsAnObviousCaptureConsistently() {
         Xiangqi.Position position = Xiangqi.Position.fromFen("3k5/9/9/9/1Pr6/9/9/7C1/9/4K4 w");
-        Xiangqi.Position[] timeline = {position};
-        HceComputerPlayer engine = new HceComputerPlayer();
         for (int sample = 0; sample < 5; sample++) {
-            assertArrayEquals(new int[]{cell(1, 4), cell(2, 4)},
-                    engine.choose(timeline, new int[0], HceComputerPlayer.DEFAULT, null, 20, () -> false));
+            assertArrayEquals(new int[]{cell(1, 4), cell(2, 4)}, javaSearch(position, 0));
         }
+    }
+
+    private static int[] javaSearch(Xiangqi.Position position, int level) {
+        int depth = level == 0 ? 9 : 8;
+        int nodes = level == 0 ? 52_000 : 26_000;
+        return new ComputerPlayer().choose(new Xiangqi.Position[]{position}, level,
+                HceComputerPlayer.searchBudget(depth, nodes), 20, () -> false);
     }
 
     @Test public void hceOpeningWhitelistContainsOnlyLegalMoves() {
@@ -144,7 +141,7 @@ public class ComputerTacticsTest {
         }
     }
 
-    @Test public void firstAndSecondGradesAvoidMovingTheirRookIntoAnUnansweredCapture() {
+    @Test public void javaSearchAvoidsMovingTheRookIntoAnUnansweredCapture() {
         String[] positions = {"3k5/9/4r4/9/9/9/9/R8/9/5K3 w", "3k5/9/8r/9/9/9/9/4R4/9/5K3 b"};
         for (int side = 0; side < positions.length; side++) {
             Xiangqi.Position position = Xiangqi.Position.fromFen(positions[side]);
@@ -152,8 +149,7 @@ public class ComputerTacticsTest {
             int exposed = side == 0 ? cell(4, 7) : cell(4, 2);
             assertEquals(9, PracticeExchange.winningGainOn(position.play(from, exposed), exposed, 2));
             for (int grade = 0; grade <= 1; grade++) {
-                int[] move = new HceComputerPlayer().choose(
-                        new Xiangqi.Position[]{position}, new int[0], grade, null, 20, () -> false);
+                int[] move = javaSearch(position, grade);
                 assertNotNull(move);
                 assertEquals(from, move[0]);
                 assertEquals(0, PracticeExchange.winningGainOn(position.play(move[0], move[1]), move[1], 2));
@@ -171,7 +167,7 @@ public class ComputerTacticsTest {
         }
     }
 
-    @Test public void firstGradeProtectsItsRookFromAnEnemyPawnBeforeMovingItsOwnPawn() {
+    @Test public void javaSearchProtectsItsRookFromAnEnemyPawnBeforeMovingItsOwnPawn() {
         String[] fens = {
                 "r1bakab1r/P3n4/4cc3/4n3p/2p1p1p2/3R5/2P1P1P1P/4C1NC1/4N4/2BAKAB1R b",
                 "P2ak1b2/4a4/4b4/2r1nr3/4p1p1p/2pR5/6P1P/9/4N4/2BAKAB1R w"
@@ -186,8 +182,7 @@ public class ComputerTacticsTest {
             Xiangqi.Position oldReply = position.play(moves[side][0], moves[side][1]);
             assertNotNull(oldReply.play(attackingPawn, rook));
             assertEquals(9, PracticeExchange.winningGainOn(oldReply, rook, 2));
-            int[] move = new HceComputerPlayer().choose(
-                    new Xiangqi.Position[]{position}, new int[0], 0, null, 20, () -> false);
+            int[] move = javaSearch(position, 0);
             assertNotNull(move);
             Xiangqi.Position reply = position.play(move[0], move[1]);
             Xiangqi.Position taken = reply.play(attackingPawn, rook);
@@ -218,7 +213,7 @@ public class ComputerTacticsTest {
         }
     }
 
-    @Test public void secondGradeProtectsTheRookThreatenedAtPlyTwentySeven() {
+    @Test public void javaSearchProtectsTheRookThreatenedAtPlyTwentySeven() {
         Xiangqi.Position position = Xiangqi.Position.fromFen(
                 "1P1akab2/4n4/4b1n1r/6p1p/p1p1p2c1/4R4/2PrP1P1P/4C1NC1/4N4/2BAKAB1R w");
         int rook = cell(4, 5);
@@ -226,8 +221,7 @@ public class ComputerTacticsTest {
         assertNotNull(oldReply.play(cell(4, 4), rook));
         assertEquals(8, PracticeExchange.winningGainOn(oldReply, rook, 2));
 
-        int[] move = new HceComputerPlayer().choose(
-                new Xiangqi.Position[]{position}, new int[0], 1, null, 20, () -> false);
+        int[] move = javaSearch(position, 1);
         assertNotNull(move);
         Xiangqi.Position reply = position.play(move[0], move[1]);
         int earned = TacticalThreats.value(position.at(move[1]));
@@ -282,13 +276,16 @@ public class ComputerTacticsTest {
         assertEquals(4, straight.gain());
     }
 
-    @Test public void everyGradeTakesAnImmediateWinEvenWithATinyCustomSearchBudget() {
+    @Test public void everyGradeTakesAnImmediateWinBeforeDefaultOrCustomSearch() {
         Xiangqi.Position position = Xiangqi.Position.fromFen("3k5/9/9/3C5/9/9/C8/9/9/4K4 w");
         HceComputerPlayer engine = new HceComputerPlayer();
+        int[] expected = {cell(0, 6), cell(3, 6)};
         for (int level = 0; level <= HceComputerPlayer.HIGHEST; level++) {
+            assertArrayEquals(HceComputerPlayer.label(level), expected,
+                    engine.choose(new Xiangqi.Position[]{position}, new int[0], level, null, 1, () -> false));
             int[] move = engine.choose(new Xiangqi.Position[]{position}, new int[0], level,
                     new ComputerPlayer.Parameters(0, 1, 1), 1, () -> false);
-            assertArrayEquals(HceComputerPlayer.label(level), new int[]{cell(0, 6), cell(3, 6)}, move);
+            assertArrayEquals(HceComputerPlayer.label(level), expected, move);
             Xiangqi.Position mate = position.play(move[0], move[1]);
             assertTrue(mate.inCheck(false));
             assertFalse(mate.hasLegalMove());

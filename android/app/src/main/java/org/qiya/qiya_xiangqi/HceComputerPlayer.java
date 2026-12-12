@@ -21,23 +21,24 @@ final class HceComputerPlayer {
     static final int WORLD = PROVINCIAL + 1;
     static final int HIGHEST = WORLD + 1;
     private static final String[] LABELS = Arrays.copyOf(ComputerPlayer.labels(), HIGHEST + 1);
-    private static final int FIRST_GRADE_ELO = 1000;
-    private static final int ELO_STEP = 100;
-    private static final int FIRST_HCE_GRADE = 2;
-    private static final double[] JAVA_MEDIAN_MS = {227, 127};
+    private static final int FIRST_GRADE_ELO = 100;
+    private static final int ELO_STEP = 170;
     private static final int[] DEPTHS = {
-            9, 8, 14, 15, 16, 17, 17, 18, 25, 20, 21, 25, 23, 23, 37, 100
+            1, 3, 4, 7, 9, 10, 12, 14,
+            15, 16, 18, 20, 23, 23, 37, 60
     };
     private static final int[] NODES = {
-            52_000, 26_000, 4_500, 6_400, 9_000, 12_500, 13_000, 18_500, 22_000, 38_000,
-            55_000, 66_500, 115_000, 420_000, 3_500_000, 10_000_000
+            45, 84, 280, 1_050, 1_670, 2_729, 4_000, 6_875,
+            10_900, 18_200, 32_000, 58_500, 102_000, 220_000, 3_500_000, 80_000_000
     };
     private static final int[] TIMEOUT_MS = {
-            350, 350, 60, 60, 60, 60, 60, 60, 60, 63, 92, 111, 192, 1_500, 5_000, 15_000
+            60, 60, 60, 60, 60, 60, 60, 60,
+            60, 60, 60, 98, 170, 367, 5_000, 60_000
     };
-    // Fit from the 1,800-game paired-opening validation with Cyclone 2007C anchored at 2600.
+    // Estimates from paired-opening validation with Cyclone 2007C anchored at 2600.
     private static final int[] CALIBRATED_ELO = {
-            870, 880, 1030, 1237, 1339, 1465, 1472, 1622, 1684, 1846, 1977, 2012, 2145, 2485, 2756, 2831
+            101, 252, 432, 617, 776, 947, 1100, 1270,
+            1452, 1636, 1808, 1984, 2134, 2325, 2756, 2846
     };
     private static final String PIECES = "kabnrcp";
     private static final int[] COUNTS = {1, 2, 2, 2, 2, 2, 5};
@@ -67,16 +68,11 @@ final class HceComputerPlayer {
         if (!parameters.equals(defaults(level))) return 0;
         if (level == HIGHEST) return calibratedElo(level, parameters);
         if (level == WORLD) return 2700;
-        if (level == PROVINCIAL) return 2400;
         return FIRST_GRADE_ELO + level * ELO_STEP;
     }
 
     static int calibratedElo(int level, ComputerPlayer.Parameters parameters) {
         return parameters.equals(defaults(level)) ? CALIBRATED_ELO[level] : 0;
-    }
-
-    static boolean usesJavaSearch(int level, ComputerPlayer.Parameters parameters) {
-        return level < FIRST_HCE_GRADE && parameters.equals(defaults(level));
     }
 
     static ComputerPlayer.Parameters interpolateGrade(int level, ComputerPlayer.Parameters first,
@@ -99,7 +95,6 @@ final class HceComputerPlayer {
     }
 
     static double estimatedMillis(SharedPreferences settings, int level, ComputerPlayer.Parameters parameters) {
-        if (usesJavaSearch(level, parameters)) return JAVA_MEDIAN_MS[level];
         return Math.min(1000.0 * parameters.nodes() / nodesPerSecond(settings),
                 timeBudgetMillis(settings, level));
     }
@@ -147,9 +142,6 @@ final class HceComputerPlayer {
         int win = immediateWin(current, legal, cancelled);
         if (cancelled.getAsBoolean()) return null;
         if (win >= 0) return unpack(win);
-        if (usesJavaSearch(level, parameters)) {
-            return fallback.choose(timeline, level, parameters, Math.min(timeoutMillis, baseTimeoutMillis(level)), cancelled);
-        }
         ACTIVE_SEARCHES.incrementAndGet();
         try {
             if (Library.LOADED && supported(timeline[0])) {
