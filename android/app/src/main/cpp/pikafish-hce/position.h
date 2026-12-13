@@ -40,6 +40,8 @@ struct StateInfo {
 
   // Copied when making a move
   Key    materialKey;
+  Key    correctionPawn;
+  Key    correctionPieces[COLOR_NB];
   Value   material[COLOR_NB];
   int16_t check10[COLOR_NB];
   int     rule60;
@@ -135,6 +137,8 @@ public:
   Key key() const;
   Key key_after(Move m) const;
   Key material_key() const;
+  Key correction_pawn() const { return st->correctionPawn; }
+  Key correction_pieces(Color c) const { return st->correctionPieces[c]; }
 
   // Other properties of the position
   Color side_to_move() const;

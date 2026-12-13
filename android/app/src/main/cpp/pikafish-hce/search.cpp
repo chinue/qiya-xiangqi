@@ -169,6 +169,27 @@ namespace Search {
 
 using std::string;
 using Eval::evaluate;
+
+  // Adapt correction history to the old HCE scale with per-thread pawn and non-pawn tables.
+  int16_t& correction_entry(const Position& pos, int which, Key key) {
+      return pos.this_thread()->evalCorrection[pos.side_to_move()][which][(key ^ (key >> 32)) & (Thread::CorrectionSize - 1)];
+  }
+
+  Value corrected(const Position& pos, Value raw) {
+      int delta = (2 * correction_entry(pos, 0, pos.correction_pawn())
+                   + correction_entry(pos, 1, pos.correction_pieces(WHITE))
+                   + correction_entry(pos, 2, pos.correction_pieces(BLACK))) / 4;
+      return Value(std::clamp(int(raw) + delta, int(VALUE_MATED_IN_MAX_PLY) + 1, int(VALUE_MATE_IN_MAX_PLY) - 1));
+  }
+
+  void learn_correction(const Position& pos, int error, Depth depth) {
+      error = std::clamp(error, -160, 160);
+      int weight = std::min(int(depth), 12);
+      for (int16_t* entry : {&correction_entry(pos, 0, pos.correction_pawn()),
+                             &correction_entry(pos, 1, pos.correction_pieces(WHITE)),
+                             &correction_entry(pos, 2, pos.correction_pieces(BLACK))})
+          *entry += (error - *entry) * weight / 32;
+  }
 using namespace Search;
 
 namespace {
@@ -650,6 +671,7 @@ namespace {
     bool capture, moveCountPruning, ttCapture;
     Piece movedPiece;
     int moveCount, captureCount, quietCount, improvement, complexity;
+    Value rawStaticEval = VALUE_NONE;
 
     // Step 1. Initialize node
     Thread* thisThread = pos.this_thread();
@@ -792,6 +814,9 @@ namespace {
             tte->save(posKey, VALUE_NONE, ss->ttPv, BOUND_NONE, DEPTH_NONE, MOVE_NONE, eval);
     }
 
+    rawStaticEval = ss->staticEval;
+    ss->staticEval = corrected(pos, rawStaticEval);
+    if (eval == rawStaticEval) eval = ss->staticEval;
     thisThread->complexityAverage.update(complexity);
 
     // Use static evaluation difference to improve quiet move ordering (~3 Elo)
@@ -925,7 +950,7 @@ namespace {
                 if (value >= probCutBeta)
                 {
                     // Save ProbCut data into transposition table
-                    tte->save(posKey, value_to_tt(value, ss->ply), ss->ttPv, BOUND_LOWER, depth - 3, move, ss->staticEval);
+                    tte->save(posKey, value_to_tt(value, ss->ply), ss->ttPv, BOUND_LOWER, depth - 3, move, rawStaticEval);
                     return value;
                 }
             }
@@ -1415,7 +1440,13 @@ moves_loop: // When in check, search starts here
         tte->save(posKey, value_to_tt(bestValue, ss->ply), ss->ttPv,
                   bestValue >= beta ? BOUND_LOWER :
                   PvNode && bestMove ? BOUND_EXACT : BOUND_UPPER,
-                  depth, bestMove, ss->staticEval);
+                  depth, bestMove, rawStaticEval);
+
+    if (!excludedMove && !rootNode && !ss->inCheck
+        && rawStaticEval != VALUE_NONE && abs(bestValue) < VALUE_MATE_IN_MAX_PLY
+        && (!bestMove || !pos.capture(bestMove)) && !(bestValue >= beta && bestValue <= ss->staticEval)
+        && !(!bestMove && bestValue >= ss->staticEval))
+        learn_correction(pos, bestValue - rawStaticEval, depth);
 
     assert(bestValue > -VALUE_INFINITE && bestValue < VALUE_INFINITE);
 
@@ -1492,6 +1523,7 @@ moves_loop: // When in check, search starts here
         return ttValue;
 
     // Evaluate the position statically
+    Value rawQEval = VALUE_NONE;
     if (ss->inCheck)
     {
         ss->staticEval = VALUE_NONE;
@@ -1516,13 +1548,17 @@ moves_loop: // When in check, search starts here
             (ss-1)->currentMove != MOVE_NULL ? evaluate(pos)
                                              : -(ss-1)->staticEval;
 
+        rawQEval = ss->staticEval;
+        if (!ss->ttHit && (ss-1)->currentMove == MOVE_NULL) rawQEval = evaluate(pos);
+        if (bestValue == ss->staticEval) bestValue = corrected(pos, rawQEval);
+        ss->staticEval = corrected(pos, rawQEval);
         // Stand pat. Return immediately if static value is at least beta
         if (bestValue >= beta)
         {
             // Save gathered info in transposition table
             if (!ss->ttHit)
                 tte->save(posKey, value_to_tt(bestValue, ss->ply), false, BOUND_LOWER,
-                          DEPTH_NONE, MOVE_NONE, ss->staticEval);
+                          DEPTH_NONE, MOVE_NONE, rawQEval);
 
             return bestValue;
         }
@@ -1657,7 +1693,7 @@ moves_loop: // When in check, search starts here
     // Save gathered info in transposition table
     tte->save(posKey, value_to_tt(bestValue, ss->ply), pvHit,
               bestValue >= beta ? BOUND_LOWER : BOUND_UPPER,
-              ttDepth, bestMove, ss->staticEval);
+              ttDepth, bestMove, rawQEval);
 
     assert(bestValue > -VALUE_INFINITE && bestValue < VALUE_INFINITE);
 

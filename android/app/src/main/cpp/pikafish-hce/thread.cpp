@@ -55,6 +55,7 @@ Thread::~Thread() {
 /// Thread::clear() reset histories, usually before a new game
 
 void Thread::clear() {
+  std::memset(evalCorrection, 0, sizeof(evalCorrection));
 
   counterMoves.fill(MOVE_NONE);
   mainHistory.fill(0);

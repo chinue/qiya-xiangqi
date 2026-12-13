@@ -25,20 +25,20 @@ final class HceComputerPlayer {
     private static final int ELO_STEP = 170;
     private static final int[] DEPTHS = {
             1, 3, 4, 7, 9, 10, 12, 14,
-            15, 16, 18, 20, 23, 23, 37, 60
+            15, 16, 18, 20, 23, 23, 29, 60
     };
     private static final int[] NODES = {
-            45, 84, 280, 1_050, 1_670, 2_729, 4_000, 6_875,
-            10_900, 18_200, 32_000, 58_500, 102_000, 220_000, 3_500_000, 80_000_000
+            45, 84, 280, 1_050, 1_670, 2_270, 3_730, 5_700,
+            10_900, 13_700, 27_800, 47_400, 92_000, 187_000, 700_000, 80_000_000
     };
     private static final int[] TIMEOUT_MS = {
             60, 60, 60, 60, 60, 60, 60, 60,
-            60, 60, 60, 98, 170, 367, 5_000, 60_000
+            60, 60, 60, 79, 153, 312, 1_167, 60_000
     };
     // Estimates from paired-opening validation with Cyclone 2007C anchored at 2600.
     private static final int[] CALIBRATED_ELO = {
-            101, 252, 432, 617, 776, 947, 1100, 1270,
-            1452, 1636, 1808, 1984, 2134, 2325, 2756, 2846
+            101, 273, 422, 638, 800, 950, 1125, 1284,
+            1469, 1646, 1815, 1977, 2137, 2328, 2579, 2818
     };
     private static final String PIECES = "kabnrcp";
     private static final int[] COUNTS = {1, 2, 2, 2, 2, 2, 5};
@@ -67,7 +67,7 @@ final class HceComputerPlayer {
     static int referenceElo(int level, ComputerPlayer.Parameters parameters) {
         if (!parameters.equals(defaults(level))) return 0;
         if (level == HIGHEST) return calibratedElo(level, parameters);
-        if (level == WORLD) return 2700;
+        if (level == WORLD) return 2600;
         return FIRST_GRADE_ELO + level * ELO_STEP;
     }
 

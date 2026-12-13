@@ -199,6 +199,7 @@ void Position::set_check_info(StateInfo* si) const {
 void Position::set_state(StateInfo* si) const {
 
   si->key = si->materialKey = 0;
+  si->correctionPawn = si->correctionPieces[WHITE] = si->correctionPieces[BLACK] = 0;
   si->material[WHITE] = si->material[BLACK] = VALUE_ZERO;
   si->checkersBB = checkers_to(~sideToMove, square<KING>(sideToMove));
   si->move = MOVE_NONE;
@@ -210,6 +211,7 @@ void Position::set_state(StateInfo* si) const {
       Square s = pop_lsb(b);
       Piece pc = piece_on(s);
       si->key ^= Zobrist::psq[pc][s];
+      (type_of(pc) == PAWN ? si->correctionPawn : si->correctionPieces[color_of(pc)]) ^= Zobrist::psq[pc][s];
 
       if (type_of(pc) != KING)
           si->material[color_of(pc)] += PieceValue[MG][pc];
@@ -472,6 +474,9 @@ void Position::do_move(Move m, StateInfo& newSt, bool givesCheck) {
   // Update hash key
   k ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
 
+  (type_of(pc) == PAWN ? st->correctionPawn : st->correctionPieces[us]) ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
+  if (captured)
+      (type_of(captured) == PAWN ? st->correctionPawn : st->correctionPieces[them]) ^= Zobrist::psq[captured][to];
   move_piece(from, to);
 
   // Set capture piece

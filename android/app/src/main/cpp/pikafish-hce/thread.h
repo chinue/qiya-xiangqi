@@ -59,6 +59,9 @@ public:
   size_t id() const { return idx; }
 
   Material::Table materialTable;
+  enum { CorrectionSize = 8192 };
+  int16_t evalCorrection[COLOR_NB][3][CorrectionSize]{};
+
   size_t pvIdx, pvLast;
   RunningAverage complexityAverage;
   std::atomic<uint64_t> nodes, tbHits, bestMoveChanges;

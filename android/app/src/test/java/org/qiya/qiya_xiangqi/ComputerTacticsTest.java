@@ -27,8 +27,8 @@ public class ComputerTacticsTest {
         int top = HceComputerPlayer.HIGHEST;
         assertEquals(16, HceComputerPlayer.labels().length);
         assertEquals("大学", HceComputerPlayer.label(HceComputerPlayer.PROVINCIAL - 1));
-        assertEquals(new ComputerPlayer.Parameters(20, 37, 3_500_000), HceComputerPlayer.defaults(HceComputerPlayer.WORLD));
-        assertEquals(5_000, HceComputerPlayer.baseTimeoutMillis(HceComputerPlayer.WORLD));
+        assertEquals(new ComputerPlayer.Parameters(20, 29, 700_000), HceComputerPlayer.defaults(HceComputerPlayer.WORLD));
+        assertEquals(1_167, HceComputerPlayer.baseTimeoutMillis(HceComputerPlayer.WORLD));
         assertEquals(new ComputerPlayer.Parameters(20, 60, 80_000_000), HceComputerPlayer.defaults(top));
         assertEquals(60_000, HceComputerPlayer.baseTimeoutMillis(top));
         for (int level = 1; level <= top; level++) {
@@ -50,7 +50,7 @@ public class ComputerTacticsTest {
         for (int level = 0; level <= HceComputerPlayer.HIGHEST; level++) {
             var defaults = HceComputerPlayer.defaults(level);
             int expected = level <= HceComputerPlayer.PROVINCIAL ? 100 + 170 * level :
-                    level == HceComputerPlayer.WORLD ? 2700 : HceComputerPlayer.calibratedElo(level, defaults);
+                    level == HceComputerPlayer.WORLD ? 2600 : HceComputerPlayer.calibratedElo(level, defaults);
             assertEquals(expected, HceComputerPlayer.referenceElo(level, defaults));
             assertTrue(HceComputerPlayer.calibratedElo(level, defaults) > 0);
             var custom = HceComputerPlayer.searchBudget(defaults.depth(), defaults.nodes() + 1);
