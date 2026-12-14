@@ -132,6 +132,7 @@ public final class MainActivity extends Activity {
     private TextView battleTitle;
     private Button upperMachineLevel, lowerMachineLevel;
     private long lastComputerSearchNanos = -1;
+    private boolean lastComputerSearchRed;
     private boolean restartPending;
     private volatile int computerRequest;
     private int reviewPly = -1;
@@ -223,6 +224,7 @@ public final class MainActivity extends Activity {
             state.putInt("black-machine-grade-level", blackMachineLevel);
             state.putInt("review-ply", reviewPly);
             state.putLong("search-time", lastComputerSearchNanos);
+            state.putBoolean("search-red", lastComputerSearchRed);
             state.putString("feedback", battleFeedback.display);
             state.putBoolean("repetition-loss", game.outcome() == Xiangqi.Outcome.REPETITION_LOSS);
             int[] moves = new int[game.plyCount()];
@@ -440,7 +442,8 @@ public final class MainActivity extends Activity {
             reviewPly = Math.min(state.getInt("review-ply", -1), game.plyCount() - 1);
             restartPending = state.getBoolean("restart-pending") && game.plyCount() > 0 &&
                     game.outcome() == Xiangqi.Outcome.PLAYING;
-            lastComputerSearchNanos = state.getLong("search-time", -1);
+            lastComputerSearchRed = state.getBoolean("search-red");
+            lastComputerSearchNanos = state.containsKey("search-red") ? state.getLong("search-time", -1) : -1;
             battleFeedback = new VoiceCopy(state.getString("feedback", VoiceCopy.START.display));
         }
         Runnable back = game == null ? this::showHome : this::buildGameScreen;
@@ -2011,6 +2014,7 @@ public final class MainActivity extends Activity {
         if (shortGame != null) shortGame.recordReply(before, move[0], move[1], lastTo);
         if (searchNanos >= 0) {
             lastComputerSearchNanos = searchNanos;
+            lastComputerSearchRed = before.redTurn;
             updateBattleTitle();
         }
         if (reviewPly < 0) clearBattleHint();
@@ -2206,7 +2210,7 @@ public final class MainActivity extends Activity {
                     Math.round(lastComputerSearchNanos / 1_000_000.0) + " ms";
             SpannableStringBuilder timed = new SpannableStringBuilder(title).append("  ").append(elapsed);
             timed.setSpan(new RelativeSizeSpan(.75f), title.length(), timed.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            timed.setSpan(new ForegroundColorSpan(android.graphics.Color.BLACK),
+            timed.setSpan(new ForegroundColorSpan(lastComputerSearchRed ? MOVE_RED : MOVE_BLACK),
                     title.length(), timed.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             label = timed;
         }
