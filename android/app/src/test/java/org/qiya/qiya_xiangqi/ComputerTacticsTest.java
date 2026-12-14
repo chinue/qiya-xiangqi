@@ -29,8 +29,9 @@ public class ComputerTacticsTest {
         assertEquals("大学", HceComputerPlayer.label(HceComputerPlayer.PROVINCIAL - 1));
         assertEquals(new ComputerPlayer.Parameters(20, 29, 700_000), HceComputerPlayer.defaults(HceComputerPlayer.WORLD));
         assertEquals(1_167, HceComputerPlayer.baseTimeoutMillis(HceComputerPlayer.WORLD));
-        assertEquals(new ComputerPlayer.Parameters(20, 60, 80_000_000), HceComputerPlayer.defaults(top));
-        assertEquals(60_000, HceComputerPlayer.baseTimeoutMillis(top));
+        assertEquals(new ComputerPlayer.Parameters(20, 45, 4_500_000), HceComputerPlayer.defaults(top));
+        assertEquals(2_812, HceComputerPlayer.timeBudgetMillis(null, top));
+        assertEquals(2800, HceComputerPlayer.calibratedElo(top, HceComputerPlayer.defaults(top)));
         for (int level = 1; level <= top; level++) {
             var previous = HceComputerPlayer.defaults(level - 1);
             var current = HceComputerPlayer.defaults(level);

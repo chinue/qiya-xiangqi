@@ -25,20 +25,20 @@ final class HceComputerPlayer {
     private static final int ELO_STEP = 170;
     private static final int[] DEPTHS = {
             1, 3, 4, 7, 9, 10, 12, 14,
-            15, 16, 18, 20, 23, 23, 29, 60
+            15, 16, 18, 20, 23, 23, 29, 45
     };
     private static final int[] NODES = {
             45, 84, 280, 1_050, 1_670, 2_270, 3_730, 5_700,
-            10_900, 13_700, 27_800, 47_400, 92_000, 187_000, 700_000, 80_000_000
+            10_900, 13_700, 27_800, 47_400, 92_000, 187_000, 700_000, 4_500_000
     };
     private static final int[] TIMEOUT_MS = {
             60, 60, 60, 60, 60, 60, 60, 60,
-            60, 60, 60, 79, 153, 312, 1_167, 60_000
+            60, 60, 60, 79, 153, 312, 1_167, 2_812
     };
     // Estimates from paired-opening validation with Cyclone 2007C anchored at 2600.
     private static final int[] CALIBRATED_ELO = {
             101, 273, 422, 638, 800, 950, 1125, 1284,
-            1469, 1646, 1815, 1977, 2137, 2328, 2579, 2818
+            1469, 1646, 1815, 1977, 2137, 2328, 2579, 2800
     };
     private static final String PIECES = "kabnrcp";
     private static final int[] COUNTS = {1, 2, 2, 2, 2, 2, 5};
@@ -90,12 +90,14 @@ final class HceComputerPlayer {
     }
 
     static int timeBudgetMillis(SharedPreferences settings, int level) {
+        if (level == HIGHEST) return baseTimeoutMillis(level);
         return (int) Math.round(baseTimeoutMillis(level) *
                 Math.min(5, Math.max(1, REFERENCE_NPS / (double) nodesPerSecond(settings))));
     }
 
     static double estimatedMillis(SharedPreferences settings, int level, ComputerPlayer.Parameters parameters) {
-        return Math.min(1000.0 * parameters.nodes() / nodesPerSecond(settings),
+        double throughput = nodesPerSecond(settings) * (level == HIGHEST ? 2.0 : 1.0);
+        return Math.min(1000.0 * parameters.nodes() / throughput,
                 timeBudgetMillis(settings, level));
     }
 
@@ -146,7 +148,7 @@ final class HceComputerPlayer {
         try {
             if (Library.LOADED && supported(timeline[0])) {
                 int move = nativeChoose(timeline[0].fen() + " - - 0 1", history, legal,
-                        parameters.depth(), parameters.nodes(), timeoutMillis, cancelled);
+                        parameters.depth(), parameters.nodes(), timeoutMillis, level == HIGHEST, cancelled);
                 if (cancelled.getAsBoolean()) return null;
                 if (Arrays.binarySearch(legal, move) >= 0) {
                     if (LOGGED_NATIVE.compareAndSet(false, true)) Log.i(TAG, "Pikafish HCE search active");
@@ -226,6 +228,6 @@ final class HceComputerPlayer {
     }
 
     private static native int nativeChoose(String fen, int[] history, int[] allowed, int depth, int nodes, int millis,
-                                           BooleanSupplier cancelled);
+                                           boolean dualThread, BooleanSupplier cancelled);
     private static native int nativeCalibrate(BooleanSupplier cancelled);
 }

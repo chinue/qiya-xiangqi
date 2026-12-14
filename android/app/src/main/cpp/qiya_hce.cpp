@@ -22,6 +22,7 @@ constexpr int Squares = 90;
 constexpr char StartingFen[] = "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1";
 std::timed_mutex engineMutex;
 int engineCpu = -2;
+int helperCpu = -1;
 int lastDepth = 0;
 int lastNodes = 0;
 
@@ -35,7 +36,7 @@ struct Cancellation {
     }
 };
 
-int fastestCpu() {
+int fastestCpu(int excluded = -1) {
     struct Core {
         bool inspected = false;
         int capacity = 0;
@@ -46,7 +47,7 @@ int fastestCpu() {
     if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) return -1;
     int best = -1, bestCapacity = 0, bestFrequency = 0;
     for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
-        if (!CPU_ISSET(cpu, &allowed)) continue;
+        if (cpu == excluded || !CPU_ISSET(cpu, &allowed)) continue;
         Core& core = cores[cpu];
         if (!core.inspected) {
             const auto path = "/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/";
@@ -64,7 +65,7 @@ int fastestCpu() {
 }
 
 // New search threads inherit this mask. Restore the caller's affinity after creation.
-void prepareEngine(int cpu) {
+void prepareEngine(int cpu, int helper) {
     if (engineCpu == -2) {
         UCI::init(Options);
         // The app's game rules do not adjudicate a draw after sixty rounds without a capture.
@@ -77,17 +78,19 @@ void prepareEngine(int cpu) {
         Bitboards::init();
         Position::init();
     }
-    if (cpu == engineCpu) return;
+    if (cpu == engineCpu && helper == helperCpu) return;
     cpu_set_t previous, selected;
     CPU_ZERO(&selected);
     bool bound = false;
     if (cpu >= 0 && sched_getaffinity(0, sizeof(previous), &previous) == 0) {
         CPU_SET(cpu, &selected);
+        if (helper >= 0) CPU_SET(helper, &selected);
         bound = sched_setaffinity(0, sizeof(selected), &selected) == 0;
     }
-    if (bound || engineCpu != -1) Threads.set(1);
+    Threads.set(bound && helper >= 0 ? 2 : 1);
     if (bound) sched_setaffinity(0, sizeof(previous), &previous);
     engineCpu = bound ? cpu : -1;
+    helperCpu = bound ? helper : -1;
 }
 
 std::vector<jint> readArray(JNIEnv* env, jintArray array) {
@@ -123,7 +126,7 @@ struct Result {
 
 Result search(const std::string& fen, const std::vector<jint>& history,
               const std::vector<jint>& allowed, int depth, int nodes, int millis,
-              bool calibration, const Cancellation& cancelled) {
+              bool calibration, bool dualThread, const Cancellation& cancelled) {
     std::unique_lock<std::timed_mutex> lock(engineMutex, std::defer_lock);
     while (!lock.try_lock_for(8ms)) {
         if (cancelled.requested()) return {};
@@ -131,7 +134,7 @@ Result search(const std::string& fen, const std::vector<jint>& history,
     if (cancelled.requested()) return {};
     const int cpu = fastestCpu();
     if (calibration && cpu < 0) return {};
-    prepareEngine(cpu);
+    prepareEngine(cpu, dualThread && cpu >= 0 ? fastestCpu(cpu) : -1);
     if (cancelled.requested() || (calibration && engineCpu < 0)) return {};
 
     Position position;
@@ -178,20 +181,20 @@ Cancellation callback(JNIEnv* env, jobject supplier) {
 extern "C" JNIEXPORT jint JNICALL
 Java_org_qiya_qiya_1xiangqi_HceComputerPlayer_nativeChoose(
         JNIEnv* env, jclass, jstring fen, jintArray history, jintArray allowed,
-        jint depth, jint nodes, jint millis, jobject supplier) {
+        jint depth, jint nodes, jint millis, jboolean dualThread, jobject supplier) {
     auto cancel = callback(env, supplier);
     auto board = readString(env, fen);
     auto moves = readArray(env, history);
     auto legal = readArray(env, allowed);
     if (!cancel.test || env->ExceptionCheck() || board.empty() || legal.empty()) return -1;
-    return search(board, moves, legal, depth, nodes, millis, false, cancel).move;
+    return search(board, moves, legal, depth, nodes, millis, false, dualThread, cancel).move;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_org_qiya_qiya_1xiangqi_HceComputerPlayer_nativeCalibrate(JNIEnv* env, jclass, jobject supplier) {
     auto cancel = callback(env, supplier);
     if (!cancel.test) return 0;
-    auto result = search(StartingFen, {}, {}, 60, 500000, 2000, true, cancel);
+    auto result = search(StartingFen, {}, {}, 60, 500000, 2000, true, false, cancel);
     return result.nodes == 0 || result.millis <= 0
             ? 0 : static_cast<jint>(result.nodes * 1000 / result.millis);
 }
