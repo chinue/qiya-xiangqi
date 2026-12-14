@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -15,6 +16,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.provider.MediaStore;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -46,6 +49,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+
+import androidx.core.content.FileProvider;
 
 import java.io.File;
 import java.io.IOException;
@@ -156,6 +161,9 @@ public final class MainActivity extends Activity {
     private BattleArchive.Mode archiveMode;
     private ReplayPage replayPage;
     private EditorPage activeEditor;
+    private static final int CAPTURE_BOARD = 501;
+    private static final int PICK_BOARD = 502;
+    private Uri captureUri;
     private final ExecutorService puzzleWorker = Executors.newSingleThreadExecutor();
     private PracticeCatalog auditedPractice;
     private final Random random = new Random();
@@ -237,6 +245,7 @@ public final class MainActivity extends Activity {
         if (activeEditor != null) {
             savePositionState(state, "editor-fen", activeEditor.setup.position().fen());
             state.putBoolean("editor-flipped", activeEditor.flipped);
+            state.putParcelable("capture-uri", captureUri);
         }
     }
 
@@ -449,6 +458,7 @@ public final class MainActivity extends Activity {
         Runnable back = game == null ? this::showHome : this::buildGameScreen;
         String savedEditorFen = restorePositionState(state, "editor-fen");
         if (savedEditorFen != null) {
+            captureUri = state.getParcelable("capture-uri");
             activeEditor = new EditorPage(back, new PositionEditor(savedEditorFen),
                     state.getBoolean("editor-flipped"));
         }
@@ -1080,6 +1090,7 @@ public final class MainActivity extends Activity {
         bar.addView(iconButton(R.drawable.ic_back, "返回", back));
         TextView title = text(name, 22, GREEN, true);
         title.setPadding(dp(10), 0, dp(6), 0);
+        if (actions.length >= 3) fitSingleLineOnLayout(title, 22);
         bar.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1));
         for (View action : actions) addSpacedControl(bar, action);
         add(body, bar, 8);
@@ -2264,6 +2275,31 @@ public final class MainActivity extends Activity {
         new EditorPage(back, new PositionEditor(), false).show();
     }
 
+    private void discardCapture(Uri photo) {
+        if (photo == null) return;
+        revokeUriPermission(photo, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        getContentResolver().delete(photo, null, null);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != CAPTURE_BOARD && request != PICK_BOARD) return;
+        Uri photo = captureUri;
+        captureUri = null;
+        if (activeEditor == null || result != RESULT_OK) {
+            discardCapture(photo);
+            return;
+        }
+        Uri uri = photo;
+        if (request == PICK_BOARD && data != null) uri = data.getData();
+        if (uri == null || !"content".equals(uri.getScheme())) {
+            discardCapture(photo);
+            activeEditor.message.setText("图片不可用，请重试。");
+            return;
+        }
+        activeEditor.readImage(uri, photo);
+    }
+
     private void showHistory(Runnable back) {
         LinearLayout body = screen();
         historyVisible = true;
@@ -2466,6 +2502,7 @@ public final class MainActivity extends Activity {
         private TextView message;
         private int pickedSquare = -1;
         private char pickedPiece;
+        private int imageRequest;
 
         EditorPage(Runnable back, PositionEditor setup, boolean flipped) {
             this.back = back;
@@ -2476,10 +2513,32 @@ public final class MainActivity extends Activity {
         void show() {
             activeEditor = this;
             LinearLayout body = screen();
-            addHeader(body, "编辑棋谱", back,
-                    smallTextButton("清空", GREEN, this::clearBoard),
-                    iconButton(R.drawable.ic_history, "历史", () -> showHistory(this::show)));
-            message = text("把下方棋子拖到棋盘上。", 16, GREEN, false);
+            LinearLayout images = row();
+            images.setVisibility(View.GONE);
+            Button clear = smallTextButton("清空", GREEN, this::clearBoard);
+            clear.setPadding(dp(2), 0, dp(2), 0);
+            fitSingleLineOnLayout(clear, 13);
+            ImageButton camera = iconButton(R.drawable.ic_camera, "拍照或导入图片识别棋谱", () ->
+                    images.setVisibility(images.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+            ImageButton history = iconButton(R.drawable.ic_history, "历史", () -> showHistory(this::show));
+            for (View action : new View[]{clear, camera, history}) {
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(48), dp(48));
+                params.setMarginStart(dp(8));
+                action.setLayoutParams(params);
+            }
+            addHeader(body, "编辑棋谱", back, clear, camera, history);
+            Button take = labeledButton(R.drawable.ic_camera, "拍照", MINT, GREEN, () -> {
+                images.setVisibility(View.GONE);
+                chooseImage(true);
+            });
+            Button pick = labeledButton(R.drawable.ic_gallery, "导入图片", MINT, GREEN, () -> {
+                images.setVisibility(View.GONE);
+                chooseImage(false);
+            });
+            addSpacedControl(images, take, new LinearLayout.LayoutParams(0, -2, 1));
+            addSpacedControl(images, pick, new LinearLayout.LayoutParams(0, -2, 1));
+            add(body, images, 5);
+            message = text("", 16, GREEN, false);
             add(body, message, 5);
             grid = new ChessBoard(MainActivity.this, new ChessBoard.Input() {
                 @Override public void tap(int at) {
@@ -2530,6 +2589,59 @@ public final class MainActivity extends Activity {
             refresh();
         }
 
+        private void chooseImage(boolean camera) {
+            refresh();
+            try {
+                if (camera) {
+                    File folder = new File(getCacheDir(), "board-capture");
+                    if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Capture cache");
+                    File photo = File.createTempFile("board-", ".jpg", folder);
+                    captureUri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".capture", photo);
+                    Intent capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    capture.putExtra(MediaStore.EXTRA_OUTPUT, captureUri);
+                    capture.setClipData(ClipData.newRawUri("棋盘", captureUri));
+                    capture.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(capture, CAPTURE_BOARD);
+                } else {
+                    Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*");
+                    pick.addCategory(Intent.CATEGORY_OPENABLE);
+                    startActivityForResult(pick, PICK_BOARD);
+                }
+            } catch (IOException | RuntimeException unavailable) {
+                discardCapture(captureUri);
+                captureUri = null;
+                message.setText(camera ? "无法打开相机，请导入图片。" : "无法打开图片选择器。");
+            }
+        }
+
+        private void readImage(Uri uri, Uri photo) {
+            int request = ++imageRequest;
+            boolean redTurn = setup.redTurn;
+            message.setText("正在识别棋盘…");
+            puzzleWorker.execute(() -> {
+                PositionEditor recognized = null;
+                try {
+                    String fen = BoardImage.read(() -> getContentResolver().openInputStream(uri), redTurn);
+                    if (fen != null) recognized = new PositionEditor(fen);
+                } catch (IOException | RuntimeException | LinkageError | OutOfMemoryError failed) {
+                    // A bad or inaccessible image must leave the current draft intact.
+                }
+                PositionEditor result = recognized;
+                runOnUiThread(() -> {
+                    discardCapture(photo);
+                    if (isDestroyed() || activeEditor != this || request != imageRequest ||
+                            !grid.isAttachedToWindow()) return;
+                    if (result == null) {
+                        message.setText("识别失败，请拍全棋盘和将帅。");
+                        return;
+                    }
+                    EditorPage editor = new EditorPage(back, result, flipped);
+                    editor.show();
+                    editor.message.setText("请核对棋子和先手。");
+                });
+            });
+        }
+
         private void clearBoard() {
             setup.clear();
             pickedSquare = -1;
@@ -2558,6 +2670,7 @@ public final class MainActivity extends Activity {
         }
 
         private void refresh() {
+            imageRequest++;
             grid.show(setup.position(), pickedSquare, -1, -1, true);
             message.setText(pickedPiece == 0 ? "把下方棋子拖到棋盘上。" :
                     "已选" + VoiceCopy.namedPiece(pickedPiece) + "，点棋盘落子。");

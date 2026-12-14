@@ -4,6 +4,8 @@
 
 | 使用项 | 许可与来源 |
 | --- | --- |
+| 象棋迪克 XQDK 图片识别 | © 2026 Silva6c，GPL-3.0。来自 [chess-dike](https://github.com/Silva6c/chess-dike) 的 `chess-neon-fallback.zip`，使用 NEON、Dual 与 Align32。[源码](android/app/src/main/cpp/chess) · [版权声明](android/app/src/main/assets/chess/NOTICE) · [许可](android/app/src/main/assets/chess/LICENSE) |
+| AndroidX Core 1.13.1、ExifInterface 1.4.2 | Apache-2.0。用于向相机提供临时文件 URI 和读取图片方向。[AndroidX](https://github.com/androidx/androidx) |
 | Android Gradle Wrapper、Android Gradle Plugin | Apache-2.0。[Gradle](https://github.com/gradle/gradle) · [Android Gradle Plugin](https://developer.android.com/build/releases/gradle-plugin) |
 | JUnit 4.13.2 与 Hamcrest Core 1.3 | 仅用于本地单元测试，许可分别为 EPL-1.0 和 BSD-3-Clause。[JUnit](https://github.com/junit-team/junit4/tree/r4.13.2) · [Hamcrest](https://github.com/hamcrest/JavaHamcrest/tree/hamcrest-java-1.3) |
 | 霞鹜文楷 TC v1.530 Medium | 来源字体采用 SIL OFL 1.1，版权归 2022–2026 LXGW WenKai Project Authors。应用使用由该字体渲染的「將軍」「絕殺」「吃」PNG 图像。[发布版本](https://github.com/lxgw/LxgwWenKaiTC/releases/tag/v1.530) · [字体许可](https://github.com/lxgw/LxgwWenKaiTC/blob/v1.530/OFL.txt) |

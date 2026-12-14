@@ -84,6 +84,13 @@ final class PositionEditor {
 
     String warning() {
         Xiangqi.Position board = position();
+        for (char piece : TRAY.toCharArray()) {
+            if (remaining(piece) < 0) return "棋子数量过多，请移回棋盒。";
+        }
+        for (int at = 0; at < pieces.length; at++) {
+            if (pieces[at] != 0 && !allowed(pieces[at], at)) return "请检查棋子的位置。";
+        }
+        if (!board.hasValidPawns()) return "请检查兵卒的位置。";
         if (board.inCheck(!redTurn)) return "请检查将帅照面，或切换先走的一方。";
         return null;
     }

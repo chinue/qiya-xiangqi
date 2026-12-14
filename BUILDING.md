@@ -8,14 +8,18 @@
 Set-Location android
 .\gradlew.bat :app:testReleaseUnitTest :app:assembleRelease
 Set-Location ..
-adb -s <设备序列号> install -r bin/qiya-v0.5.81.apk
+adb -s <设备序列号> install -r bin/qiya-v0.5.84.apk
 ```
 
 Android SDK 可通过 `ANDROID_HOME` 或 `android/local.properties` 中的 `sdk.dir` 指定。
 
-发布构建会自动导出 `bin/qiya-v<版本号>.apk`，文件名使用 `versionName`。发布时在 `android/app/build.gradle` 一并更新 `versionName`、`versionCode` 和 `release_date`，供安装包与「关于」读取。当前构建为 `0.5.81+104`。本地试用包使用 Gradle 调试证书，发布包面向 `arm64-v8a` 设备。Gradle 从仓库内的 `android/app/src/main/cpp` 构建 HCE 并将动态库压缩进 APK，由 Android 在安装时解压。正式分发需要配置发布证书。
+发布构建会自动导出 `bin/qiya-v<版本号>.apk`，文件名使用 `versionName`。发布时在 `android/app/build.gradle` 一并更新 `versionName`、`versionCode` 和 `release_date`，供安装包与「关于」读取。当前构建为 `0.5.84+107`。本地试用包使用 Gradle 调试证书，发布包面向 `arm64-v8a` 设备。Gradle 从仓库内的 `android/app/src/main/cpp` 构建 HCE 和棋盘识别库并将动态库压缩进 APK，由 Android 在安装时解压。正式分发需要配置发布证书。
 
-每次构建的版本包保留在本机。普通修复和连续修复的中间包默认不提交。仅在重要功能、架构或引擎升级等里程碑，通过验收后才提交该轮最终 APK。先核对文件大小，只有小于 1 MB（1,000,000 字节）的里程碑包可用 `git add -f -- bin/qiya-v<版本号>.apk` 单独暂存。主分支当前目录保留约 5 个代表版本，新增里程碑时用 `git rm --cached -- <旧包路径>` 将被替代的包移出跟踪，保留本地文件。历史重写需要单独授权。
+棋盘识别从 `cpp/chess` 源码构建，固定 `CHESS_BACKEND=neon` 和 `CHESS_MODEL=fallback`，两份模型权重随库编译。首次构建需要 Gradle 解析 AndroidX Core 和 ExifInterface。原生测速与样本格式见[识别库说明](android/app/src/main/cpp/chess/README.md)。
+
+每次构建的版本包保留在本机。Git 提交默认排除 APK，里程碑版本也须用户明确要求本次提交 APK 才能归档。提交未包含 APK 时，可在提交完成后询问用户是否另行提交 APK。
+
+获得本次授权后，核对指定安装包的版本号、验收结果和实际大小。里程碑归档默认选用验收通过且小于 1 MB（1,000,000 字节）的最终包，用 `git add -f -- bin/qiya-v<版本号>.apk` 单独暂存。主分支当前目录保留约 5 个代表版本，替换旧包时用 `git rm --cached -- <旧包路径>` 移出跟踪，保留本地文件。历史重写需要单独授权。
 
 里程碑基线为 0.4.2、0.5.36、0.5.57、0.5.76 和 0.5.81。普通提交移除跟踪只能精简当前目录，历史提交仍保有原文件。
 

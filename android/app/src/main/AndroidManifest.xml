@@ -10,6 +10,15 @@
         android:enableOnBackInvokedCallback="true"
         android:icon="@drawable/qiya_icon"
         android:theme="@style/QiyaTheme">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.capture"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/capture_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"
