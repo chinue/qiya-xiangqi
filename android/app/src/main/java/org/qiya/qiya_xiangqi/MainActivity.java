@@ -75,6 +75,7 @@ public final class MainActivity extends Activity {
     private static final int MOVE_BLACK = 0xff000000;
     private static final int ACCENT_BLUE = 0xff225bb5;
     private static final int BATTLE_TITLE_TEXT_SP = 15;
+    private static final int INSTRUCTION_SP = 14;
     private static final String MUTED_KEY = "muted";
     private static final String SPEECH_RATE_KEY = "voice-rate";
     private static final String HINT_MINIMUM_LEVEL_KEY = "hint-minimum-level";
@@ -126,7 +127,7 @@ public final class MainActivity extends Activity {
     private boolean trainingGameVisible;
     private Bundle trainingPractice;
     private Bundle studyState;
-    private int[] advancedState;
+    private AdvancedExam.State advancedState;
     private boolean historyVisible;
     private boolean levelPickerVisible;
     private boolean levelPickerRed;
@@ -207,7 +208,7 @@ public final class MainActivity extends Activity {
         cancelComputerTurn();
         state.putBoolean("history-visible", historyVisible);
         if (studyState != null) state.putBundle("study-card", studyState);
-        if (advancedState != null) state.putIntArray("advanced-exam", advancedState);
+        if (advancedState != null) state.putIntArray("advanced-exam", advancedState.save());
         if (trainingPractice != null) {
             Bundle saved = new Bundle(trainingPractice);
             saved.putParcelableArrayList("frames", new ArrayList<>(practiceNavigation.snapshots));
@@ -411,10 +412,9 @@ public final class MainActivity extends Activity {
 
     private boolean restoreSession(Bundle state) {
         if (state == null) return false;
-        int[] exam = state.getIntArray("advanced-exam");
-        if (exam != null && exam.length == 4) {
-            if (exam[1] == 10) advancedReflection(exam[2]);
-            else advancedQuestion(exam[0], exam[1], exam[2], exam[3] == 1);
+        AdvancedExam.State exam = AdvancedExam.State.restore(state.getIntArray("advanced-exam"));
+        if (exam != null) {
+            showAdvancedState(exam);
             return true;
         }
         Bundle savedStudy = state.getBundle("study-card");
@@ -740,49 +740,63 @@ public final class MainActivity extends Activity {
     }
 
     private void advancedQuestion(int attempt, int index, int score, boolean masked) {
-        AdvancedExam.Question item = AdvancedExam.question(attempt, index);
+        showAdvancedState(AdvancedExam.State.question(attempt, index, score, masked));
+    }
+
+    private void showAdvancedState(AdvancedExam.State state) {
         LinearLayout body = screen();
-        advancedState = new int[]{attempt, index, score, masked ? 1 : 0};
+        advancedState = state;
+        if (state.stage() == AdvancedExam.Stage.COMPLETE) {
+            addHeader(body, "测评结果", this::showAdvanced);
+            add(body, text(state.score() >= 8 ? "★ 高级测评通过" : "再练练盲摆和记谱。", 19, GREEN, true), 12);
+            add(body, labeledButton(R.drawable.ic_reset, "错题回炉", MINT, GREEN, this::advancedReview), 12);
+            return;
+        }
+        if (state.stage() == AdvancedExam.Stage.REFLECTION) {
+            advancedReflection(body, state);
+            return;
+        }
+        int attempt = state.attempt(), index = state.index(), score = state.score();
+        AdvancedExam.Question item = AdvancedExam.question(attempt, index);
         Runnable back = score < 0 ? this::advancedReview : this::advancedIntro;
         String title = (index < 5 ? "盲摆" : "记谱") + " · " + (index + 1) + "/10";
         addHeader(body, title, back);
-        Consumer<Boolean> grade = correct -> {
-            Set<String> mistakes = new HashSet<>(settings.getStringSet("advanced-retry", java.util.Collections.emptySet()));
-            String key = attempt + "/" + index;
-            if (correct) mistakes.remove(key);
-            else mistakes.add(key);
-            settings.edit().putStringSet("advanced-retry", mistakes).apply();
-            LinearLayout result = screen();
-            addHeader(result, title, back);
-            add(result, text((correct ? "答对了" : "已加入高级错题回炉") + (index < 5 ?
-                    " · 看标出的棋子" : " · " + item.correct()), 17, GREEN, true), 10);
+        if (state.stage() == AdvancedExam.Stage.CORRECT || state.stage() == AdvancedExam.Stage.WRONG) {
+            boolean correct = state.stage() == AdvancedExam.Stage.CORRECT;
+            add(body, boardInstruction((correct ? "答对了" : "已加入高级错题回炉") + (index < 5 ?
+                    " · 看标出的棋子" : " · " + item.correct())), 10);
             if (index < 5) {
                 ChessBoard diagram = new ChessBoard(this, new ChessBoard.Input() {
                     public void tap(int at) {}
                     public void drag(int from, int to) {}
                 });
                 diagram.show(item.board(), item.hidden(), -1, -1, false);
-                add(result, diagram, 6);
-            } else studyDiagram(result, item.board(), item.from(), item.to());
-            int nextScore = score + (correct ? 1 : 0);
-            if (score >= 0) advancedState = new int[]{attempt, index + 1, nextScore, 0};
-            add(result, labeledButton(R.drawable.ic_next, score < 0 ? "回到错题回炉" : index == 9 ? "复盘口述" : "下一题",
-                    MINT, GREEN, score < 0 ? back : () -> {
-                        if (index == 9) advancedReflection(nextScore);
-                        else advancedQuestion(attempt, index + 1, nextScore, false);
-                    }), 8);
+                add(body, diagram, 6);
+            } else studyDiagram(body, item.board(), item.from(), item.to());
+            add(body, labeledButton(R.drawable.ic_next, score < 0 ? "回到错题回炉" : index == 9 ? "复盘口述" : "下一题",
+                    MINT, GREEN, score < 0 ? back : () -> showAdvancedState(state.next())), 8);
+            return;
+        }
+        Consumer<Boolean> grade = correct -> {
+            if (advancedState != state) return;
+            Set<String> mistakes = new HashSet<>(settings.getStringSet("advanced-retry", java.util.Collections.emptySet()));
+            String key = attempt + "/" + index;
+            if (correct) mistakes.remove(key);
+            else mistakes.add(key);
+            settings.edit().putStringSet("advanced-retry", mistakes).apply();
+            showAdvancedState(state.grade(correct));
         };
         if (index >= 5) {
-            add(body, text("箭头所示的红方走法，应该怎样记录？", 16, GREEN, true), 8);
+            add(body, boardInstruction("箭头所示的红方走法，应该怎样记录？"), 8);
             studyDiagram(body, item.board(), item.from(), item.to());
             choiceButtons(body, item.correct(), item.other(), grade);
-        } else if (!masked) {
-            add(body, text("记住各个棋子的位置，再点「记好了」。", 16, GREEN, true), 8);
+        } else if (state.stage() == AdvancedExam.Stage.QUESTION) {
+            add(body, boardInstruction("记住各个棋子的位置，再点「记好了」。"), 8);
             studyDiagram(body, item.board(), -1, -1);
             add(body, labeledButton(R.drawable.ic_next, "记好了", MINT, GREEN,
                     () -> advancedQuestion(attempt, index, score, true)), 8);
         } else {
-            add(body, text("点出消失的" + VoiceCopy.namedPiece(item.board().at(item.hidden())) + "原来的位置。", 16, GREEN, true), 8);
+            add(body, boardInstruction("点出消失的" + VoiceCopy.namedPiece(item.board().at(item.hidden())) + "原来的位置。"), 8);
             ChessBoard diagram = new ChessBoard(this, new ChessBoard.Input() {
                 public void tap(int at) { if (at == item.hidden() || item.board().at(at) == 0) grade.accept(at == item.hidden()); }
                 public void drag(int from, int to) { }
@@ -792,36 +806,28 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void advancedReflection(int score) {
-        LinearLayout body = screen();
-        advancedState = new int[]{0, 10, score, 0};
+    private void advancedReflection(LinearLayout body, AdvancedExam.State state) {
         addHeader(body, "复盘口述", this::showAdvanced);
-        add(body, text("盲摆与记谱答对 " + score + " / 10", 19, GREEN, true), 12);
+        add(body, text("盲摆与记谱答对 " + state.score() + " / 10", 19, GREEN, true), 12);
         add(body, text("回想一盘输棋，向家人讲出三个转折点。每次说清当时的威胁、自己走了什么，以及下次会怎样改。", 16, GREEN, false), 10);
         add(body, text("口述由自己或家人核对，应用不录音。", 14, GREEN, false), 8);
         String[] points = {"开局 · 哪一步丢了先手？", "中局 · 哪一步错过了机会？", "残局 · 最后一次防守机会在哪里？"};
         Button confirm = labeledButton(R.drawable.ic_confirm, "完成自评", MINT, GREEN, () -> {
-            boolean pass = score >= 8;
-            if (pass) settings.edit().putBoolean("advanced-passed", true).apply();
-            LinearLayout result = screen();
-            addHeader(result, "测评结果", this::showAdvanced);
-            add(result, text(pass ? "★ 高级测评通过" : "再练练盲摆和记谱。", 19, GREEN, true), 12);
-            add(result, labeledButton(R.drawable.ic_reset, "错题回炉", MINT, GREEN, this::advancedReview), 12);
+            AdvancedExam.State result = advancedState.complete();
+            if (result.score() >= 8) settings.edit().putBoolean("advanced-passed", true).apply();
+            showAdvancedState(result);
         });
-        confirm.setEnabled(false);
-        List<android.widget.CheckBox> checks = new ArrayList<>();
-        for (String point : points) {
+        confirm.setEnabled(state.checks() == 7);
+        for (int i = 0; i < points.length; i++) {
+            int bit = i;
             android.widget.CheckBox check = new android.widget.CheckBox(this);
-            check.setText(point);
+            check.setText(points[i]);
             check.setTextColor(GREEN);
             check.setMinHeight(dp(48));
-            checks.add(check);
+            check.setChecked((state.checks() & (1 << bit)) != 0);
             check.setOnCheckedChangeListener((v, selected) -> {
-                for (android.widget.CheckBox box : checks) if (!box.isChecked()) {
-                    confirm.setEnabled(false);
-                    return;
-                }
-                confirm.setEnabled(true);
+                advancedState = advancedState.check(bit, selected);
+                confirm.setEnabled(advancedState.checks() == 7);
             });
             add(body, check, 6);
         }
@@ -1538,10 +1544,7 @@ public final class MainActivity extends Activity {
         }
         add(body, bar, 8);
         if (!compact) {
-            prompt = text("", 16, GREEN, true);
-            prompt.setBackground(background(MINT, 14));
-            prompt.setPadding(dp(12), dp(9), dp(12), dp(9));
-            add(body, prompt, 8);
+            addPracticePrompt(body);
         }
 
         board = new ChessBoard(this, new ChessBoard.Input() {
@@ -1829,7 +1832,7 @@ public final class MainActivity extends Activity {
 
     private void renderStandardBoard(VoiceCopy feedback) {
         Xiangqi.Position position = game.position();
-        prompt.setText(lesson != null ? instruction().display :
+        setPracticePrompt(lesson != null ? instruction().display :
                 game.outcome() != Xiangqi.Outcome.PLAYING ? "对局结束" : turnLabel(position));
         caption.setText(feedback.display);
         boolean guide = lesson != null && !completed;
@@ -2227,7 +2230,7 @@ public final class MainActivity extends Activity {
             pos = pos.play(move.from(), move.to());
         }
         MiddleDemo.Step next = step < demo.steps().size() ? demo.steps().get(step) : null;
-        add(body, text(note, 16, GREEN, true), 8);
+        add(body, boardInstruction(note), 8);
         studyDiagram(body, pos, next == null ? -1 : next.from(), next == null ? -1 : next.to());
         LinearLayout bar = row();
         bar.setGravity(Gravity.CENTER);
@@ -2375,8 +2378,8 @@ public final class MainActivity extends Activity {
             boolean loss = mistake.title().equals("丢子");
             int ply = mistake.ply();
             int move = loss ? ply : ply + 1;
-            add(body, text("你走了「" + playedGame.moveAt(move).notation + "」。看" +
-                    (loss ? "走后" : "走前") + "的棋面，这步有什么问题？", 17, GREEN, true), 10);
+            add(body, boardInstruction("你走了「" + playedGame.moveAt(move).notation + "」。看" +
+                    (loss ? "走后" : "走前") + "的棋面，这步有什么问题？"), 10);
             studyDiagram(body, playedGame.positionAt(ply), -1, -1);
             choiceButtons(body, loss ? "刚走的子会被对方吃掉" : "漏掉一步绝杀", "没有遵守固定开局顺序", finish);
         }
@@ -2387,8 +2390,8 @@ public final class MainActivity extends Activity {
             @Override public void tap(int at) {}
             @Override public void drag(int a, int b) {}
         });
-        diagram.show(p, -1, -1, -1, false);
         if (from >= 0) diagram.suggest(from, to);
+        diagram.show(p, -1, -1, -1, false);
         add(body, diagram, 8);
     }
 
@@ -2416,7 +2419,7 @@ public final class MainActivity extends Activity {
                         LinearLayout detail = screen();
                         addHeader(detail, title, () -> showAnalysis(recorded, back));
                         Xiangqi.Position position = recorded.positionAt(note.ply());
-                        add(detail, text(note.reason(), 16, GREEN, true), 12);
+                        add(detail, boardInstruction(note.reason()), 12);
                         studyDiagram(detail, position, note.from(), note.to());
                         add(detail, text("可走　" + MoveNotation.format(position, note.from(), note.to()), 17, GREEN, true), 8);
                     }), 10);
@@ -3402,10 +3405,7 @@ public final class MainActivity extends Activity {
         if (reviewing) addHeader(body, title, group.topic.advanced() ? this::advancedReview : () -> showReview(group.topic.intermediate()), listen);
         else addHeader(body, title, () -> showSequenceOptions(group), listen,
                     iconButton(R.drawable.ic_shuffle, "刷新", () -> generateSequence(group, requestedLimit, checker)));
-        prompt = text("", 16, GREEN, true);
-        prompt.setBackground(background(MINT, 14));
-        prompt.setPadding(dp(12), dp(9), dp(12), dp(9));
-        add(body, prompt, 8);
+        addPracticePrompt(body);
         board = new ChessBoard(this, new ChessBoard.Input() {
             @Override public void tap(int at) {
                 if (session.finished) return;
@@ -3487,7 +3487,7 @@ public final class MainActivity extends Activity {
 
     private void renderSequence(PracticeSequence exercise, PracticeSequence.Session session, VoiceCopy feedback,
             boolean move) {
-        prompt.setText(getString(R.string.practice_remaining, exercise.instruction, exercise.limit - session.used));
+        setPracticePrompt(getString(R.string.practice_remaining, exercise.instruction, exercise.limit - session.used));
         caption.setText(feedback.display);
         board.guide(session.finished ? -1 : session.runner, session.finished ? -1 : exercise.goal);
         board.show(session.position, session.finished ? -1 : selected, lastFrom, lastTo, !session.finished);
@@ -3600,10 +3600,7 @@ public final class MainActivity extends Activity {
         else addHeader(body, drill.title, () -> showRouteOptions(drill, puzzle.capture),
                     iconButton(R.drawable.ic_settings, "难度与目标", () -> showRouteOptions(drill, puzzle.capture)),
                     iconButton(R.drawable.ic_shuffle, "刷新", () -> generateRoute(drill, puzzle.capture, routeRequestedLimit)));
-        prompt = text("", 16, GREEN, true);
-        prompt.setBackground(background(MINT, 14));
-        prompt.setPadding(dp(12), dp(9), dp(12), dp(9));
-        add(body, prompt, 8);
+        addPracticePrompt(body);
         board = new ChessBoard(this, new ChessBoard.Input() {
             @Override public void tap(int at) {
                 if (at == route.at) {
@@ -3671,7 +3668,7 @@ public final class MainActivity extends Activity {
     private void renderRoute(VoiceCopy copy, boolean move) {
         String goal = puzzle.runner == 'C' && puzzle.capture ? "隔一个炮架吃子" :
                 puzzle.capture ? "吃指定棋子" : "走到星星处";
-        prompt.setText(getString(R.string.practice_remaining, goal,
+        setPracticePrompt(getString(R.string.practice_remaining, goal,
                 puzzle.limit - route.used));
         caption.setText(copy.display);
         board.guide(routeFinished ? -1 : route.at,
@@ -3989,6 +3986,49 @@ public final class MainActivity extends Activity {
         button.setOnClickListener(view -> action.run());
     }
 
+    private TextView boardInstruction(String message) {
+        TextView view = text(message, INSTRUCTION_SP, GREEN, true);
+        view.setContentDescription(message);
+        view.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r - l != oldR - oldL) fitInstruction(view);
+        });
+        return view;
+    }
+
+    private void addPracticePrompt(LinearLayout body) {
+        prompt = shortGame == null ? boardInstruction("") : text("", 16, GREEN, true);
+        prompt.setBackground(background(MINT, 14));
+        prompt.setPadding(dp(8), dp(9), dp(8), dp(9));
+        add(body, prompt, 8);
+    }
+
+    private void setPracticePrompt(String message) {
+        if (shortGame != null) {
+            prompt.setText(message);
+        } else if (!TextUtils.equals(prompt.getContentDescription(), message)) {
+            prompt.setContentDescription(message);
+            prompt.setText(message);
+            if (prompt.getWidth() > 0) fitInstruction(prompt);
+        }
+    }
+
+    private void fitInstruction(TextView view) {
+        // Always remeasure the original string, including after widening the window.
+        String full = view.getContentDescription().toString();
+        String visible = full;
+        int available = view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight();
+        float minimum = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12,
+                view.getResources().getDisplayMetrics());
+        TextPaint paint = new TextPaint(view.getPaint());
+        paint.setTextSize(minimum);
+        if (Layout.getDesiredWidth(full, paint) > available - 1) {
+            visible = full.replace(" · 还可走 ", " 余").replace(" 步", "步");
+        }
+        if (!TextUtils.equals(view.getText(), visible)) view.setText(visible);
+        // Leave wrapping enabled if even the compact wording cannot fit at 12sp.
+        fitSingleLine(view, INSTRUCTION_SP, minimum);
+    }
+
     private void fitSingleLineOnLayout(TextView view, int textSizeSp) {
         view.setSingleLine(true);
         view.setTextSize(textSizeSp);
@@ -3998,6 +4038,10 @@ public final class MainActivity extends Activity {
     }
 
     private void fitSingleLine(TextView view, int textSizeSp) {
+        fitSingleLine(view, textSizeSp, 0);
+    }
+
+    private void fitSingleLine(TextView view, int textSizeSp, float minimum) {
         int available = view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight();
         if (available <= 1) return;
         float preferred = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textSizeSp,
@@ -4008,7 +4052,7 @@ public final class MainActivity extends Activity {
             view.setTextSize(TypedValue.COMPLEX_UNIT_PX, preferred);
             return;
         }
-        float lower = 0;
+        float lower = minimum;
         float upper = preferred;
         while (upper - lower > 0.1f) {
             float candidate = (lower + upper) / 2;

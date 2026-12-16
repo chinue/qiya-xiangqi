@@ -1,6 +1,6 @@
 # 棋芽 Android 离线识谱
 
-本目录是 0.5.86 集成的 arm64 NEON 源码快照。源自象棋迪克 XQDK，经过棋芽独立识别工程的训练和规则改进。上游署名与字体模板许可见 [assets/chess](../../assets/chess)。构建需要本目录全部源文件及 weights/ 下的头文件。运行时无需下载网络权重。
+本目录是 1.4（原 0.5.86） 集成的 arm64 NEON 源码快照。源自象棋迪克 XQDK，经过棋芽独立识别工程的训练和规则改进。上游署名与字体模板许可见 [assets/chess](../../assets/chess)。构建需要本目录全部源文件及 weights/ 下的头文件。运行时无需下载网络权重。
 
 ## 接入
 
@@ -11,7 +11,7 @@
 
 ## 复测
 
-发布包从 lib/arm64-v8a/libchess.so 提取识别库。用与应用相同的 BoardImage 和 JNI 对照每张图的完整 FEN，另测黑方先走。0.5.86 真机验收结果见仓库 docs/test_cases.md。下方为上游通用库历史参考，其中多后端选择和旧权重清单不适用于本目录。
+发布包从 lib/arm64-v8a/libchess.so 提取识别库。用与应用相同的 BoardImage 和 JNI 对照每张图的完整 FEN，另测黑方先走。1.4（原 0.5.86） 真机验收结果见仓库 docs/test_cases.md。下方为上游通用库历史参考，其中多后端选择和旧权重清单不适用于本目录。
 
 <details>
 <summary>上游移植指南与历史基准</summary>

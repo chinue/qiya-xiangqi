@@ -2,7 +2,7 @@
 
 修改产品需求、交互行为、规则策略或里程碑范围时，在同一次变更中更新 `docs/xiangqi_family_app_design.md` 的对应章节及相关验收用例。
 
-Android 发布构建将安装包导出到 `bin/`，统一命名为 `qiya-v<版本号>.apk`，版本号取 `versionName`。
+Android 发布构建将安装包导出到 `bin/`，统一命名为 `qiya-v<版本号>.apk`，版本号取 `versionName`。从 1.0 起，版本号只用「主版本号.次版本号」两段数字。1.0 对应图片识谱，2.0 对应中级练习开放，3.0 对应高级练习。各阶段按发布顺序递增次版本号，Android 内部 versionCode 始终递增。历史版本对照见 docs/versions.md，旧包和原始验收数据保留实际标识。
 
 每次生成新版棋芽发布 APK 后，用 `adb install -r` 覆盖安装到当前已连接且兼容的安卓手机，保留应用数据，并逐台核对已安装的 `versionName` 和 `versionCode`。设备未连接或更新失败时，在交付说明中注明。
 

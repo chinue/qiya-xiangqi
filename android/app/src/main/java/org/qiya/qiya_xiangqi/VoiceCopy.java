@@ -15,6 +15,7 @@ final class VoiceCopy {
     static String forSynthesis(String text) {
         // Normalize only the text sent to the speech engine, including free-form course prompts.
         return text.replace('紅', '红').replace('帥', '帅').replace('馬', '马').replace('將', '将')
+                .replace("将军", "姜军").replace("将軍", "姜军")
                 .replace('車', '驹').replace('车', '驹')
                 .replace("红相", "红象").replace("黑卒", "黑族")
                 .replace("重炮", "崇炮").replace("重摆", "崇摆").replace("重来", "崇来")

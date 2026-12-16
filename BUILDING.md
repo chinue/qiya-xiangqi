@@ -8,12 +8,12 @@
 Set-Location android
 .\gradlew.bat :app:testReleaseUnitTest :app:assembleRelease
 Set-Location ..
-adb -s <设备序列号> install -r bin/qiya-v0.5.98.apk
+adb -s <设备序列号> install -r bin/qiya-v3.6.apk
 ```
 
 Android SDK 可通过 `ANDROID_HOME` 或 `android/local.properties` 中的 `sdk.dir` 指定。
 
-发布构建会自动导出 `bin/qiya-v<版本号>.apk`，文件名使用 `versionName`。发布时在 `android/app/build.gradle` 一并更新 `versionName`、`versionCode` 和 `release_date`，供安装包与「关于」读取。在 `android/app/src/main/res/values/release_notes.xml` 按版本倒序维护「精选更新」，只选主要功能或重大问题修复，每条注明版本和类别。小幅调整可跳过，保留早期代表版本。当前构建为 `0.5.98+121`。本地试用包使用 Gradle 调试证书，发布包面向 `arm64-v8a` 设备。Gradle 从仓库内的 `android/app/src/main/cpp` 构建 HCE 和棋盘识别库并将动态库压缩进 APK，由 Android 在安装时解压。正式分发需要配置发布证书。
+发布构建会自动导出 `bin/qiya-v<版本号>.apk`，文件名使用 `versionName`。发布时在 `android/app/build.gradle` 一并更新 `versionName`、`versionCode` 和 `release_date`，供安装包与「关于」读取。在 `android/app/src/main/res/values/release_notes.xml` 按版本倒序维护「精选更新」，只选主要功能或重大问题修复，每条注明版本和类别。小幅调整可跳过，保留早期代表版本。从 1.0 起，versionName 只使用两段数字，沿用[版本对照](docs/versions.md)中的里程碑分段。当前显示版本为 3.6，Android 内部 versionCode 为 125。本地试用包使用 Gradle 调试证书，发布包面向 `arm64-v8a` 设备。Gradle 从仓库内的 `android/app/src/main/cpp` 构建 HCE 和棋盘识别库并将动态库压缩进 APK，由 Android 在安装时解压。正式分发需要配置发布证书。
 
 棋盘识别从 `cpp/chess` 源码构建，固定为 arm64 NEON 和四方向复核模式，全部权重随库编译。识别控制代码使用 `-Os`，NEON 核心保持 `-O3`。首次构建需要 Gradle 解析 AndroidX Core 和 ExifInterface。识别接口与复测方法见[识别库说明](android/app/src/main/cpp/chess/README.md)。
 

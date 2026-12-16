@@ -4,6 +4,48 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class AdvancedExam {
+    enum Stage { QUESTION, MASKED, CORRECT, WRONG, REFLECTION, COMPLETE }
+
+    record State(int attempt, int index, int score, Stage stage, int checks) {
+        static State question(int attempt, int index, int score, boolean masked) {
+            return new State(attempt, index, score, masked ? Stage.MASKED : Stage.QUESTION, 0);
+        }
+
+        State grade(boolean correct) {
+            if (stage != Stage.QUESTION && stage != Stage.MASKED) throw new IllegalStateException("Already graded");
+            int total = score >= 0 && correct ? score + 1 : score;
+            return new State(attempt, index, total, correct ? Stage.CORRECT : Stage.WRONG, 0);
+        }
+
+        State next() {
+            if (score < 0 || (stage != Stage.CORRECT && stage != Stage.WRONG))
+                throw new IllegalStateException("No next question");
+            return index == 9 ? new State(attempt, 10, score, Stage.REFLECTION, 0)
+                    : question(attempt, index + 1, score, false);
+        }
+
+        State check(int bit, boolean selected) {
+            return new State(attempt, index, score, stage, selected ? checks | (1 << bit) : checks & ~(1 << bit));
+        }
+
+        State complete() {
+            if (stage != Stage.REFLECTION || checks != 7) throw new IllegalStateException("Incomplete reflection");
+            return new State(attempt, index, score, Stage.COMPLETE, checks);
+        }
+
+        int[] save() { return new int[]{attempt, index, score, stage.ordinal(), checks}; }
+
+        static State restore(int[] data) {
+            if (data == null || (data.length != 4 && data.length != 5) || data[0] < 0 ||
+                    data[1] < 0 || data[1] > 10 || data[2] < -1 || data[2] > 10 ||
+                    data[3] < 0 || data[3] >= Stage.values().length) return null;
+            // The previous release stored only the masked flag and used index 10 for reflection.
+            Stage stage = data.length == 4 && data[1] == 10 ? Stage.REFLECTION : Stage.values()[data[3]];
+            if ((data[1] == 10) != (stage == Stage.REFLECTION || stage == Stage.COMPLETE)) return null;
+            return new State(data[0], data[1], data[2], stage, data.length == 4 ? 0 : data[4] & 7);
+        }
+    }
+
     record Question(Xiangqi.Position board, int from, int to, int hidden, String correct, String other) {
         Xiangqi.Position masked() {
             char[] pieces = MateExercises.copy(board);

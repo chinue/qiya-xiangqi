@@ -6,6 +6,35 @@ import static org.junit.Assert.*;
 import static org.qiya.qiya_xiangqi.Xiangqi.cell;
 
 public class SpokenNotationTest {
+    @Test public void captureAndCheckUseTheSameSpeechAsTheDeviceTrial() {
+        Xiangqi.Position before = Xiangqi.Position.fromFen(Xiangqi.INITIAL_FEN)
+                .play(cell(1, 7), cell(4, 7)).play(cell(1, 0), cell(2, 2))
+                .play(cell(4, 6), cell(4, 5)).play(cell(4, 3), cell(4, 4));
+        assertTrue(before.play(cell(4, 5), cell(4, 4)).inCheck(false));
+        VoiceCopy move = VoiceCopy.battleMove(before, cell(4, 5), cell(4, 4));
+        VoiceCopy prompt = VoiceCopy.check(false).withMove(move, Xiangqi.Outcome.PLAYING, false);
+        assertEquals("将军，黑方应将。", prompt.display);
+        assertEquals("吃黑族。红兵五进一。姜军，黑方映江。", VoiceCopy.forSynthesis(prompt.speech));
+    }
+
+    @Test public void nonCaptureCheckAnnouncesCheckBeforeTheMove() {
+        Xiangqi.Position before = Xiangqi.Position.fromFen("4k4/9/9/9/R8/9/9/9/9/3K5 w");
+        assertTrue(before.play(cell(0, 4), cell(4, 4)).inCheck(false));
+        VoiceCopy move = VoiceCopy.battleMove(before, cell(0, 4), cell(4, 4));
+        VoiceCopy prompt = VoiceCopy.check(false).withMove(move, Xiangqi.Outcome.PLAYING, true);
+        assertEquals("将军，黑方应将。", prompt.display);
+        assertEquals("姜军，黑方映江。红驹九平五。", VoiceCopy.forSynthesis(prompt.speech));
+    }
+
+    @Test public void checkAnnouncementChangesOnlySynthesizedText() {
+        assertEquals("将军，黑方应将。", VoiceCopy.check(false).display);
+        assertEquals("姜军，黑方映江。", VoiceCopy.forSynthesis(VoiceCopy.check(false).speech));
+        assertEquals("姜军，红方映江。", VoiceCopy.forSynthesis(VoiceCopy.check(true).speech));
+        assertEquals("姜军。", VoiceCopy.forSynthesis("將軍。"));
+        assertEquals("红驹姜军，黑方映江。", VoiceCopy.forSynthesis("紅車将军，黑方应将。"));
+        assertEquals("黑方吃子并姜军，继续映江。", VoiceCopy.forSynthesis("黑方吃子并将军，继续应将。"));
+    }
+
     @Test public void speechEngineReceivesUnambiguousChessWordsWithoutChangingTheCaption() {
         VoiceCopy lesson = new VoiceCopy("用双炮形成重炮杀，料到对方应将。");
         assertEquals("用双炮形成重炮杀，料到对方应将。", lesson.display);
@@ -19,7 +48,7 @@ public class SpokenNotationTest {
     }
 
     @Test public void speechOverridesKeepOrdinaryWordsAndRecognizeAmbiguousPiecesBySide() {
-        assertEquals("还没有将军。两枚棋子相同。这个目标很重要。",
+        assertEquals("还没有姜军。两枚棋子相同。这个目标很重要。",
                 VoiceCopy.forSynthesis("还没有将军。两枚棋子相同。这个目标很重要。"));
         assertEquals("象", VoiceCopy.spokenPieceName('B'));
         assertEquals("族", VoiceCopy.spokenPieceName('p'));

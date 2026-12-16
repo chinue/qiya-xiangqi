@@ -5,6 +5,46 @@ import java.util.*;
 import static org.junit.Assert.*;
 
 public class AdvancedTest {
+    private AdvancedExam.State recreate(AdvancedExam.State state) {
+        AdvancedExam.State restored = AdvancedExam.State.restore(state.save());
+        assertEquals(state, restored);
+        return restored;
+    }
+
+    @Test public void restoreAnswersBeforeMovingOnAndDoNotGradeTwice() {
+        AdvancedExam.State state = AdvancedExam.State.question(2, 0, 0, false);
+        for (int index = 0; index < 10; index++) {
+            assertEquals(index, recreate(state).index());
+            boolean right = index != 3;
+            state = recreate(state.grade(right));
+            assertEquals(index, state.index());
+            assertEquals(right ? AdvancedExam.Stage.CORRECT : AdvancedExam.Stage.WRONG, state.stage());
+            assertThrows(IllegalStateException.class, () -> AdvancedExam.State.question(0, 0, 0, true)
+                    .grade(true).grade(true));
+            state = recreate(state.next());
+        }
+        assertEquals(9, state.score());
+        assertEquals(AdvancedExam.Stage.REFLECTION, state.stage());
+        state = recreate(state.check(0, true).check(2, true));
+        assertEquals(5, state.checks());
+        assertThrows(IllegalStateException.class, state::complete);
+        state = recreate(state.check(1, true).check(2, false));
+        assertEquals(3, state.checks());
+        assertEquals(AdvancedExam.Stage.COMPLETE, recreate(state.check(2, true).complete()).stage());
+    }
+
+    @Test public void retryResultRemainsARetryAndLegacyMaskedStateStillRestores() {
+        AdvancedExam.State retry = AdvancedExam.State.restore(new int[]{6, 2, -1, 1});
+        assertEquals(AdvancedExam.Stage.MASKED, retry.stage());
+        for (boolean correct : new boolean[]{true, false}) {
+            AdvancedExam.State result = recreate(retry.grade(correct));
+            assertEquals(-1, result.score());
+            assertThrows(IllegalStateException.class, result::next);
+        }
+        assertEquals(AdvancedExam.Stage.REFLECTION, AdvancedExam.State.restore(new int[]{0,10,9,0}).stage());
+        assertNull(AdvancedExam.State.restore(new int[]{0,11,9,0}));
+    }
+
     private PracticeGroup group(int theme) {
         return PracticeGroup.of(new BeginnerCourse(), AdvancedLines.TOPICS[theme]).stream()
                 .filter(g -> g.iconPiece - '0' == theme).findFirst().orElseThrow();
