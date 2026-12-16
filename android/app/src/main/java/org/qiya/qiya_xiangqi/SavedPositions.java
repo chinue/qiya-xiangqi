@@ -47,6 +47,11 @@ final class SavedPositions {
         return entries;
     }
 
+    static String suggestedName(String original, String automatic) {
+        String label = original == null ? "" : original.trim();
+        return label.isEmpty() ? automatic : label;
+    }
+
     Entry matchingName(String name) {
         String snapshot = storedPositions();
         JSONArray records = read(snapshot);

@@ -25,6 +25,7 @@
 #include "branch.h"
 #endif
 #define CORRECT_SCOPE static
+#include "assignment.h"
 #include "correct_impl.h"
 typedef struct XQ8 XQ8;
 #define NET_SCOPE static
@@ -43,8 +44,8 @@ typedef struct XQ8 XQ8;
 
 typedef struct {
   Backend backend;
-  int views;
-  XQ8 primary, *fallback;
+  int views, uncertain, disputed, right_edge;
+  XQ8 primary, *fallback, *recovery, *angles;
   uint8_t board[PW * PH * 3], crops[90 * 48 * 48 * 3];
   void *workspace;
   size_t capacity;
@@ -59,8 +60,7 @@ static int select_backend(Backend *b, int allowed) {
   const int features = GetCpuMask();
 #define TRY(name, bit, required, pack)                                         \
   if ((allowed & (bit)) && (features & (required)) == (required)) {            \
-    *b = (Backend){chess_run_ ## name, chess_conv_ ## name,  \
-                   bit, pack};                                                 \
+    *b = (Backend){chess_run_##name, chess_conv_##name, bit, pack};            \
     return 1;                                                                  \
   }
 #if defined(__aarch64__)
@@ -153,6 +153,8 @@ void chess_free(void *handle) {
   Chess *ctx = handle;
   if (ctx) {
     free(ctx->workspace);
+    free(ctx->angles);
+    free(ctx->recovery);
     free(ctx->fallback);
     free(ctx);
   }
@@ -214,18 +216,90 @@ static void crop_piece(const uint8_t *board, const XqPiece *piece,
       *dst++ = filter_byte((const uint8_t *)tmp + j, SIDE * 3, &f[y]);
 }
 
+#ifndef CHESS_NO_REVIEW
+#include "angles.h"
+#include "board_review.h"
+#include "presence.h"
+#include "printed.h"
+#include "projection.h"
+#include "recovery.h"
+#include "review.h"
+#endif
 static int classify(Chess *ctx, XQ8 *net, int n, const uint8_t *cells,
-                    uint8_t *labels) {
+                    uint8_t *labels, XqPiece *points, const float quad[8]) {
   uint8_t reasons[90];
   float scores[90 * 15];
-  if (xq8_predict(net, ctx->crops, n, ctx->views, scores) ||
-      xq_correct(n, cells, ctx->crops, scores, 3, labels, reasons))
+  if (xq8_predict(net, ctx->crops, n, ctx->views, scores))
     return CHESS_INVALID;
+#ifndef CHESS_NO_REVIEW
+  if (ctx->fallback && ctx->views == 4)
+    for (int i = 0; i < n; i++) {
+      const XqPiece *p = points + cells[i];
+      // The extra outer-file proposals are only for the two-scale check
+      // below. Do not let them influence the ordinary grid retry policy.
+      if (p->score < .37f) {
+        memset(scores + 15 * i, 0, 15 * sizeof(float));
+        scores[15 * i + 14] = 1;
+        continue;
+      }
+      float peak = 0;
+      for (int k = 0; k < 15; k++)
+        peak = fmaxf(peak, scores[15 * i + k]);
+      // Calibration can make an incomplete set look confident. Large offsets
+      // or a near-threshold piece merit an independent grid sample as well.
+      if ((p->occupied &&
+           (peak < .75f || p->score < .50f ||
+            fabsf(p->y - (p->row + 1) * PITCH) > .34f * PITCH)) ||
+          (!p->occupied && peak > .45f && scores[15 * i + 14] < .1f))
+        ctx->uncertain = 1;
+      if (net == &ctx->primary) {
+        angle_vote(ctx, ctx->crops + i * 6912, p, scores + 15 * i);
+        // On a disputed weak circle, nearby grid samples can repeat the same
+        // partial crop. Space the retry phases farther apart.
+        if (review_crop(ctx->crops + i * 6912, p, scores + 15 * i)) {
+          ctx->disputed = ctx->uncertain = 1;
+        }
+      } else if (!p->occupied) {
+        memset(scores + 15 * i, 0, 15 * sizeof(float));
+        scores[15 * i + 14] = 1;
+      }
+    }
+#else
+  (void)points;
+  (void)quad;
+#endif
+  if (xq_correct(n, cells, ctx->crops, scores, 3, labels, reasons))
+    return CHESS_INVALID;
+#ifndef CHESS_NO_REVIEW
+  if (ctx->fallback && ctx->views == 4 && net == &ctx->primary) {
+    review_ink(ctx, n, scores, labels, reasons);
+    review_board(ctx, n, cells, points, scores, labels);
+    Point corners[4];
+    Project proj;
+    for (int k = 0; k < 4; k++)
+      corners[k] = (Point){quad[k * 2], quad[k * 2 + 1]};
+    if (project(corners, &proj))
+      check_presence(ctx, n, cells, points, &proj, labels);
+    if (valid_layout(n, cells, labels))
+      review_pairs(ctx, n, cells, points, scores, labels);
+  }
+#endif
   int red = 0, black = 0;
   for (int i = 0; i < n; i++) {
     red += labels[i] == 10;
     black += labels[i] == 3;
   }
+#ifndef CHESS_NO_REVIEW
+  if ((red != 1 || black != 1) && ctx->fallback && net == ctx->fallback &&
+      ctx->views == 4) {
+    printed_board(ctx, n, cells, points, labels);
+    red = black = 0;
+    for (int j = 0; j < n; j++) {
+      red += labels[j] == 10;
+      black += labels[j] == 3;
+    }
+  }
+#endif
   return (red == 1 && black == 1) ? 0 : CHESS_KINGS;
 }
 // In an oblique photo the visible faces of raised pieces can be displaced
@@ -304,8 +378,12 @@ static void encode_fen(const char board[90], int rotate, int red, char *fen) {
   memcpy(fen, red ? " w - - 0 1" : " b - - 0 1", sizeof(" w - - 0 1"));
 }
 
-int chess_run(void *handle, const unsigned char *rgb, int w, int h, int stride,
-              int red, char *fen, int cap, float *corners, float *centers) {
+static int run_once(void *handle, const unsigned char *rgb, int w, int h,
+                    int stride, int red, char *fen, int cap, float *corners,
+                    float *centers, int allow_recovery) {
+#ifdef CHESS_NO_REVIEW
+  (void)allow_recovery;
+#endif
   if (fen && cap > 0)
     fen[0] = 0;
   if (!handle || !rgb || !fen || cap < CHESS_FEN_CAP || !valid(w, h) ||
@@ -316,6 +394,7 @@ int chess_run(void *handle, const unsigned char *rgb, int w, int h, int stride,
   if (stride < 3 * w || (size_t)stride > SIZE_MAX / (size_t)h)
     return CHESS_INVALID;
   Chess *ctx = handle;
+  ctx->uncertain = ctx->disputed = ctx->right_edge = 0;
   size_t grid_bytes = 4u * W * (int)(h / (w / (float)W) + .5f);
   size_t edge_bytes = PW * PH * sizeof(Gradient);
   size_t scratch = grid_bytes > edge_bytes ? grid_bytes : edge_bytes;
@@ -349,24 +428,71 @@ int chess_run(void *handle, const unsigned char *rgb, int w, int h, int stride,
     return rc;
   int n = 0;
   for (int i = 0; i < 90; i++)
-    if (points[i].occupied) {
+    if (points[i].occupied
+#ifndef CHESS_NO_REVIEW
+        || (ctx->fallback && ctx->views == 4 &&
+            points[i].score >= (i % 9 == 0 || i % 9 == 8
+                                    ? .35f
+                                    : (i < 18 || i >= 72 ? .32f : .37f)))
+#endif
+    ) {
       cells[n] = (uint8_t)i;
       crop_piece(ctx->board, &points[i], ctx->crops + n * SIDE * SIDE * 3);
       n++;
     }
-  rc = classify(ctx, &ctx->primary, n, cells, labels);
-  if (rc == CHESS_KINGS && ctx->fallback)
-    rc = classify(ctx, ctx->fallback, n, cells, labels);
-  if (rc)
+  rc = classify(ctx, &ctx->primary, n, cells, labels, points, quad);
+  if (rc == CHESS_KINGS && ctx->fallback) {
+    ctx->uncertain = 1;
+    rc = classify(ctx, ctx->fallback, n, cells, labels, points, quad);
+  }
+  if (rc && rc != CHESS_KINGS)
     return rc;
+#ifndef CHESS_NO_REVIEW
+  // A weak recovery must not use the same physical circle twice.
+  if (ctx->fallback && ctx->views == 4)
+    for (int i = 0; i < n; i++) {
+      const XqPiece *a = points + cells[i];
+      if (a->occupied || labels[i] == 14 || labels[i] == 3 || labels[i] == 10)
+        continue;
+      for (int j = 0; j < n; j++) {
+        const XqPiece *b = points + cells[j];
+        if (!b->occupied || labels[j] == 14)
+          continue;
+        float dx = a->x - b->x, dy = a->y - b->y,
+              limit = .72f * (a->radius + b->radius);
+        if (dx * dx + dy * dy < limit * limit) {
+          labels[i] = 14;
+          ctx->uncertain = 1;
+          break;
+        }
+      }
+    }
+#endif
   uint8_t original[90];
   memcpy(original, cells, n);
-  refine_rows(n, points, labels, cells);
+  if (!rc)
+    refine_rows(n, points, labels, cells);
+#ifndef CHESS_NO_REVIEW
+  // Do not let a speculative repair on a margin retry replace a valid first
+  // pass.
+  if (rc || !valid_layout(n, cells, labels)) {
+    ctx->uncertain = 2;
+    memcpy(cells, original, n);
+    if (!allow_recovery || !recover_layout(ctx, n, cells, points, labels))
+      return CHESS_KINGS;
+  }
+#endif
+  if (!valid_layout(n, cells, labels))
+    return CHESS_KINGS;
   char board[90] = {0};
   int count = 0, black = 0, king = 0;
   for (int j = 0; j < n; j++)
     if (labels[j] < 14) {
       int pos = cells[j];
+      // Both retries trim the right edge, so they share a blind spot for
+      // clipped pieces on the last file.
+      if (pos % 9 == 8 && w - points[original[j]].cx < .06f * w)
+        ctx->right_edge = 1;
       board[pos] = "nbakrcpRNAKBCP"[labels[j]];
       if (board[pos] == 'k')
         black = pos;
@@ -380,4 +506,119 @@ int chess_run(void *handle, const unsigned char *rgb, int w, int h, int stride,
     }
   encode_fen(board, king / 9 < black / 9, red, fen);
   return count;
+}
+
+#ifndef CHESS_NO_REVIEW
+typedef struct {
+  int count, risk;
+  char fen[CHESS_FEN_CAP];
+  float corners[8], centers[180];
+} Trial;
+#endif
+
+int chess_run(void *handle, const unsigned char *rgb, int w, int h, int stride,
+              int red, char *fen, int cap, float *corners, float *centers) {
+  Chess *ctx = handle;
+  int n = run_once(ctx, rgb, w, h, stride, red, fen, cap, corners, centers, 1);
+#ifndef CHESS_NO_REVIEW
+  if (n == CHESS_INVALID || n == CHESS_MEMORY || !ctx->fallback ||
+      ctx->views != 4 || w < 120 || h >= 8 * (w - 6) ||
+      (n > 0 && !ctx->uncertain && n > 6))
+    return n;
+
+  // Perturb only the right margin. The normalized grid is sampled at
+  // different phases, but every returned coordinate stays in source pixels.
+  Trial t[2];
+  int risk = ctx->uncertain;
+  int min_count = ctx->right_edge ? n : n - 2;
+  int shift = ctx->disputed && w >= 320 && h < 8 * (w - 12) ? w / 64 : 0;
+  if (shift > 9)
+    shift = 9;
+  if (!stride)
+    stride = 3 * w;
+  for (int j = 0; j < 2; j++) {
+    int cut = shift ? shift + 3 * j : (j ? 5 : 2);
+    t[j].count = run_once(ctx, rgb, w - cut, h, stride, red, t[j].fen,
+                          CHESS_FEN_CAP, t[j].corners, t[j].centers, n < 0);
+    t[j].risk = ctx->uncertain;
+    if (n > 6 && risk < 2 && t[j].count > 0 && !strcmp(t[j].fen, fen))
+      return n;
+  }
+  // A failed retry casts no vote. Replace one missing view with a wider
+  // phase shift (about 1 percent, bounded to avoid clipping edge pieces).
+  if (t[0].count <= 0 || t[1].count <= 0) {
+    int j = t[0].count <= 0 ? 0 : 1;
+    int margin = (w + 50) / 100;
+    if (margin > 12)
+      margin = 12;
+    if (margin == (shift ? shift : 2) || margin == (shift ? shift + 3 : 5))
+      margin++;
+    if (h < 8 * (w - margin)) {
+      t[j].count = run_once(ctx, rgb, w - margin, h, stride, red, t[j].fen,
+                            CHESS_FEN_CAP, t[j].corners, t[j].centers, n < 0);
+      t[j].risk = ctx->uncertain;
+    }
+  }
+  // A large photo can lock onto a shifted grid at every nearby phase.
+  // Retry once at half resolution and restore source-space pixel centers.
+  if (n < 0 && t[0].count < 0 && t[1].count < 0 && w >= 1000 && h >= 1000) {
+    int sw = w / 2, sh = h / 2;
+    size_t bytes = (size_t)sw * sh * 3;
+    uint8_t *small = bytes <= 32000000 ? malloc(bytes) : NULL;
+    if (small) {
+      for (int y = 0; y < sh; y++) {
+        const uint8_t *p = rgb + (size_t)y * 2 * stride;
+        uint8_t *d = small + (size_t)y * sw * 3;
+        for (int x = 0; x < sw; x++, p += 6)
+          for (int k = 0; k < 3; k++)
+            *d++ = (p[k] + p[k + 3] + p[(size_t)stride + k] +
+                    p[(size_t)stride + k + 3] + 2) /
+                   4;
+      }
+      Trial *s = &t[0];
+      s->count = run_once(ctx, small, sw, sh, 0, red, s->fen, CHESS_FEN_CAP,
+                          s->corners, s->centers, 0);
+      free(small);
+      if (s->count > 0) {
+        if (ctx->uncertain == 2)
+          s->count = CHESS_KINGS;
+        for (int i = 0; i < 8; i++)
+          s->corners[i] = 2 * s->corners[i] + .5f;
+        for (int i = 0; i < 180; i++)
+          if (s->centers[i] != -1)
+            s->centers[i] = 2 * s->centers[i] + .5f;
+        s->risk = ctx->uncertain;
+      }
+    }
+  }
+  int pick = -1;
+  // Consensus must not override a legal board with an impossible position
+  // or discard a whole rank of pieces when the grid slips by one row.
+  if (t[0].count > 0 && !strcmp(t[0].fen, t[1].fen) &&
+      (n <= 0 || risk == 2 || (t[0].risk < 2 && t[0].count >= min_count)))
+    pick = 0;
+  else
+    for (int j = 0; j < 2; j++) {
+      if (t[j].count <= 0)
+        continue;
+      if (n <= 0 || (risk == 2 && t[j].risk < 2) ||
+          (risk == 1 && !t[j].risk && t[j].count == n + 1 &&
+           t[1 - j].count <= 0) ||
+          (t[j].risk < 2 && t[j].count >= n + 3)) {
+        pick = j;
+        risk = t[j].risk;
+        n = t[j].count;
+      }
+    }
+  if (pick >= 0) {
+    Trial *best = &t[pick];
+    memcpy(fen, best->fen, strlen(best->fen) + 1);
+    if (corners)
+      memcpy(corners, best->corners, sizeof(best->corners));
+    if (centers)
+      memcpy(centers, best->centers, sizeof(best->centers));
+    return best->count;
+  }
+#endif
+  return n;
 }

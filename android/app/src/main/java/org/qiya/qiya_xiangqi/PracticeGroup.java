@@ -35,6 +35,20 @@ final class PracticeGroup {
     }
 
     static List<PracticeGroup> of(BeginnerCourse course, BeginnerCourse.Topic topic) {
+        if (topic.advanced()) {
+            List<PracticeGroup> groups = new ArrayList<>();
+            for (int i = 0; i < AdvancedLines.NAMES.length; i++) {
+                if (AdvancedLines.TOPICS[i] == topic)
+                    groups.add(new PracticeGroup(topic, (char) ('0' + i), AdvancedLines.NAMES[i]));
+            }
+            return groups;
+        }
+        if (topic == BeginnerCourse.Topic.FINISHES) {
+            List<PracticeGroup> groups = new ArrayList<>();
+            for (int i = 0; i < MiddleMate.NAMES.length; i++)
+                groups.add(new PracticeGroup(topic, (char) ('0' + i), MiddleMate.NAMES[i]));
+            return groups;
+        }
         if (topic == BeginnerCourse.Topic.PROTECTION || topic == BeginnerCourse.Topic.SAFE_CAPTURES) {
             boolean protect = topic == BeginnerCourse.Topic.PROTECTION;
             String kinds = protect ? "RNCPABK" : "RNCBAPK";

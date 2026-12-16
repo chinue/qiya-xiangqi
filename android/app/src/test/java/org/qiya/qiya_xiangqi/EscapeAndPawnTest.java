@@ -78,6 +78,20 @@ public class EscapeAndPawnTest {
         }
     }
 
+    @Test public void recognitionRejectsStackedHomePawnsBeforeReplacingDraft() {
+        assertNull(PositionEditor.fromRecognition(null));
+        assertNull(PositionEditor.fromRecognition("3k5/9/9/p8/p8/9/9/9/9/4K4 w - - 0 1"));
+        assertNull(PositionEditor.fromRecognition("3k5/9/9/9/9/2P6/2P6/9/9/4K4 b - - 0 1"));
+    }
+
+    @Test public void recognitionAllowsSharedFilesAfterCrossingAndPreservesTurn() {
+        String fen = "3k5/9/9/9/p1P6/p1P6/9/9/9/4K4 b - - 0 1";
+        PositionEditor editor = PositionEditor.fromRecognition(fen);
+        assertNotNull(editor);
+        assertFalse(editor.redTurn);
+        assertEquals("3k5/9/9/9/p1P6/p1P6/9/9/9/4K4 b", editor.position().fen());
+    }
+
     @Test public void editorRejectsPawnsBehindTheirStartingRankOrStackedBeforeTheRiver() {
         PositionEditor editor = new PositionEditor();
         assertFalse(editor.put('P', cell(4, 7)));

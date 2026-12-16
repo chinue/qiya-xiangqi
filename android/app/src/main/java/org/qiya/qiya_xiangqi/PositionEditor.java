@@ -16,9 +16,21 @@ final class PositionEditor {
         pieces[Xiangqi.cell(4, 9)] = 'K';
     }
 
+    // Check the draft before replacing the user's board. The side to move
+    // may still need adjustment, so defer check/turn validation until save.
+    static PositionEditor fromRecognition(String fen) {
+        if (fen == null) return null;
+        Xiangqi.Position board = Xiangqi.Position.fromFen(fen);
+        return board.hasValidPawns() ? new PositionEditor(board) : null;
+    }
+
     PositionEditor(String fen) { this(Xiangqi.Position.fromFen(fen)); }
 
-    PositionEditor(Xiangqi.Position board) {
+    PositionEditor(Xiangqi.Position board) { load(board); }
+
+    void standardOpening() { load(Xiangqi.Position.fromFen(Xiangqi.INITIAL_FEN)); }
+
+    private void load(Xiangqi.Position board) {
         for (int at = 0; at < pieces.length; at++) pieces[at] = board.at(at);
         redTurn = board.redTurn;
     }

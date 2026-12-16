@@ -18,6 +18,8 @@ record ExerciseReview(String key, String board, String setup) {
             if (target.preparedGuard >= 0) fields.append('\t').append(target.preparedGuard);
             if (target.attack != null) for (int at : target.attack) fields.append('\t').append(at);
             setup = fields.toString();
+        } else if (puzzle instanceof MiddleMate mate) {
+            setup = mate.setup();
         } else if (puzzle instanceof MateSequence mate) {
             setup = "mate\t" + mate.pattern.name() + "\t" + (int) mate.checker + "\t" + mate.continuous + "\t" + mate.instruction;
             if (mate.screenLesson) setup += "\tscreen";
@@ -66,6 +68,7 @@ record ExerciseReview(String key, String board, String setup) {
             case "target-setup" -> new TargetExercise(opening, steps, Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
                     Integer.parseInt(fields[4]), Arrays.stream(fields, 6, fields.length).mapToInt(Integer::parseInt).toArray(),
                     Integer.parseInt(fields[5]));
+            case "finish" -> MiddleMate.restore(group, opening, steps, fields);
             case "mate" -> restoreMate(opening, steps, fields);
             case "pattern", "pattern-path" -> restorePattern(group, opening, steps, fields);
             default -> throw new IllegalArgumentException("Unknown review exercise");

@@ -4,7 +4,8 @@
 
 | 使用项 | 许可与来源 |
 | --- | --- |
-| 象棋迪克 XQDK 图片识别 | © 2026 Silva6c，GPL-3.0。来自 [chess-dike](https://github.com/Silva6c/chess-dike) 的 `chess-neon-fallback.zip`，使用 NEON、Dual 与 Align32。[源码](android/app/src/main/cpp/chess) · [版权声明](android/app/src/main/assets/chess/NOTICE) · [许可](android/app/src/main/assets/chess/LICENSE) |
+| 象棋迪克 XQDK 图片识别 | © 2026 Silva6c，GPL-3.0。来自 [chess-dike](https://github.com/Silva6c/chess-dike) 的 `chess-neon-fallback.zip`，棋芽在独立识别工程中扩展了分类、透视定位与全盘校验，集成其 NEON 版本。[源码](android/app/src/main/cpp/chess) · [版权声明](android/app/src/main/assets/chess/NOTICE) · [许可](android/app/src/main/assets/chess/LICENSE) |
+| 黑白印刷棋谱字形模板 | © Adobe，SIL OFL 1.1。使用思源黑体与思源宋体的字形生成匹配模板。随包保留[思源黑体许可](android/app/src/main/assets/chess/source-han-sans-OFL.txt)和[思源宋体许可](android/app/src/main/assets/chess/source-han-serif-OFL.txt)。 |
 | AndroidX Core 1.13.1、ExifInterface 1.4.2 | Apache-2.0。用于向相机提供临时文件 URI 和读取图片方向。[AndroidX](https://github.com/androidx/androidx) |
 | Android Gradle Wrapper、Android Gradle Plugin | Apache-2.0。[Gradle](https://github.com/gradle/gradle) · [Android Gradle Plugin](https://developer.android.com/build/releases/gradle-plugin) |
 | JUnit 4.13.2 与 Hamcrest Core 1.3 | 仅用于本地单元测试，许可分别为 EPL-1.0 和 BSD-3-Clause。[JUnit](https://github.com/junit-team/junit4/tree/r4.13.2) · [Hamcrest](https://github.com/hamcrest/JavaHamcrest/tree/hamcrest-java-1.3) |

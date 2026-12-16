@@ -1,3 +1,21 @@
+# 棋芽 Android 离线识谱
+
+本目录是 0.5.86 集成的 arm64 NEON 源码快照。源自象棋迪克 XQDK，经过棋芽独立识别工程的训练和规则改进。上游署名与字体模板许可见 [assets/chess](../../assets/chess)。构建需要本目录全部源文件及 weights/ 下的头文件。运行时无需下载网络权重。
+
+## 接入
+
+- 上级 CMake 工程链接 [qiya_scan.c](../qiya_scan.c) 和 jnigraphics。NEON 计算使用 -O3，控制与复核代码使用 -Os，禁止浮点收缩。构建入口见仓库根目录 BUILDING.md。
+- BoardImage 在后台处理 EXIF 和大图降采样。JNI 将软件位图转为 RGB888，以 CHESS_NEON、CHESS_DUAL_FALLBACK 和四方向创建句柄。每个并发调用者使用独立句柄。[chess.h](chess.h) 定义三个公开函数。
+- 网格搜索在局部拟合异常狭窄、没有棋盘或未发现棋子时尝试更宽的透视范围。候选通过主模型、角度复核、圆形边缘和有子判别网络按需复核。低对比度、遮挡、带字幕和黑白印刷图各有额外检查。
+- 只使用棋子数为正的结果。成功返回的 FEN 按红方在下排列，先手由调用方提供。可选中心坐标按输入图片从左上角逐行排列。将帅、数量、士象与兵卒静态位置（含同方未过河兵卒不得同路）检查失败时尝试全盘校正，无法得到有效布局时返回负值。保存前仍需在编辑器核对。
+
+## 复测
+
+发布包从 lib/arm64-v8a/libchess.so 提取识别库。用与应用相同的 BoardImage 和 JNI 对照每张图的完整 FEN，另测黑方先走。0.5.86 真机验收结果见仓库 docs/test_cases.md。下方为上游通用库历史参考，其中多后端选择和旧权重清单不适用于本目录。
+
+<details>
+<summary>上游移植指南与历史基准</summary>
+
 # 中国象棋图片识别库移植指南
 
 把本目录作为 `chess/` 复制到目标工程即可。公开接口只有 [chess.h](chess.h) 中的 `chess_create`、`chess_run`、`chess_free`。输入是已解码的 RGB888，输出为中国象棋 FEN、可选的棋盘四角及棋子中心。库不负责读取 JPEG、PNG、WebP 或摄像头 YUV。
@@ -204,3 +222,5 @@ Windows x64，Ryzen 9 9900X，82 张回归图片，完整构建、复核模式�
 python verify.py --library "D:\your_app\chess.dll" --model fallback
 python verify.py --library "D:\your_app\chess.dll" --model dual
 ```
+
+</details>

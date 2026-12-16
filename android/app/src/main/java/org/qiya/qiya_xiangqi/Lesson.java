@@ -42,6 +42,10 @@ final class Lesson {
     }
 
     boolean accepts(Xiangqi.Position position, int source, int target) {
+        return accepts(position, source, target, 0);
+    }
+
+    boolean accepts(Xiangqi.Position position, int source, int target, int setupCost) {
         Xiangqi.Position next = position.play(source, target);
         if (next == null) return false;
         switch (goal) {
@@ -52,7 +56,7 @@ final class Lesson {
                 return next.inCheck(next.redTurn) && !next.hasLegalMove() &&
                         (matePattern == null || matePattern.matches(next));
             case TACTIC:
-                return tactic.accepts(position, next, source, target);
+                return tactic.accepts(position, next, source, target, setupCost);
             case SAFE_CAPTURE:
                 return source == from && position.at(target) != 0 && survives(next, target);
             default:

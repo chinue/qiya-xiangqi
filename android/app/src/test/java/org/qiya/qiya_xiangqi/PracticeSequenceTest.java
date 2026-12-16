@@ -145,6 +145,74 @@ public class PracticeSequenceTest {
         assertEquals(0, PracticeExchange.winningGainOn(session.position, 18));
     }
 
+    @Test public void discoveryRequiresAMotiveAndCountsTheLureAgainstThePrize() {
+        PracticeGroup group = PracticeGroup.of(new BeginnerCourse(), BeginnerCourse.Topic.DISCOVERIES).get(0);
+        Lesson lesson = group.templates.get(0);
+        // Rc3-c2 checks and attacks the cannon on a2. Do not rely on Ca1-a2 for free.
+        Xiangqi.Position quiet = Xiangqi.Position.fromFen("9/c8/3k5/9/p2r5/2R6/9/9/4K4/9 w");
+        PatternExercise guessed = new PatternExercise(quiet, lesson, 2, new int[]{9, 18}, new int[]{47, 29});
+        Xiangqi.Position waiting = quiet.play(47, 29);
+        assertFalse(waiting.inCheck(false));
+        assertNotNull(waiting.play(9, 18));
+        assertTrue(lesson.accepts(waiting.play(9, 18), 29, 20));
+        assertFalse(guessed.matchesCurrentTheme());
+        assertEquals(PracticeSequence.Result.FAILED, guessed.new Session().play(47, 29).result);
+
+        // Pa3-a2 offers a pawn. Black Ca6xa2 jumps the pawn on a4.
+        Xiangqi.Position opening = Xiangqi.Position.fromFen("9/9/3k5/P1R6/p2r5/9/c8/9/4K4/9 w");
+        PatternExercise lure = new PatternExercise(opening, lesson, 2, new int[]{54, 18}, new int[]{27, 18});
+        assertTrue(lure.matchesCurrentTheme());
+        PracticeSequence.Session session = ExerciseReview.restore(ExerciseReview.sequence(group, lure).stored())
+                .openSequence(group).new Session();
+        assertEquals(PracticeSequence.Result.CONTINUE, session.play(27, 18).result);
+        assertEquals(54, session.replyFrom);
+        assertEquals(18, session.replyTo);
+        assertEquals('P', session.beforeReply.at(18));
+        assertEquals(PracticeSequence.Result.SUCCESS, session.play(29, 20).result);
+        // Spending a horse to win a cannon of the same value is not a gain.
+        Xiangqi.Position costly = Xiangqi.Position.fromFen("9/9/3k5/2R6/pN1r5/9/c8/9/4K4/9 w");
+        PatternExercise trade = new PatternExercise(costly, lesson, 2, new int[]{54, 18}, new int[]{37, 18});
+        assertNotNull(costly.play(37, 18));
+        assertFalse(trade.matchesCurrentTheme());
+        assertEquals(PracticeSequence.Result.FAILED, trade.new Session().play(37, 18).result);
+    }
+
+    @Test public void tiedCapturesDoNotForceTheChoiceOfALure() {
+        Xiangqi.Position black = Xiangqi.Position.fromFen("4k4/9/9/9/P3r3P/9/9/9/9/3K5 b");
+        assertNotNull(PracticeExchange.bestCapture(black));
+        assertNull(PracticeExchange.uniqueBestCapture(black));
+    }
+
+    @Test public void generatedDiscoveriesNeverUseUnmotivatedQuietReplies() {
+        BeginnerCourse course = new BeginnerCourse();
+        for (PracticeGroup group : PracticeGroup.of(course, BeginnerCourse.Topic.DISCOVERIES)) {
+            int captures = 0;
+            for (int i = 0; i < 100; i++) {
+                PatternExercise puzzle = PatternExercise.generate(group, 2 + i % 2, Set.of(), "", new Random(9300 + i));
+                assertTrue(group.title, puzzle.matchesCurrentTheme());
+                PracticeSequence.Session session = puzzle.new Session();
+                while (!session.finished) {
+                    int[] move = session.hint();
+                    assertNotNull(group.title, move);
+                    PracticeSequence.Reply reply = session.play(move[0], move[1]);
+                    if (reply.result == PracticeSequence.Result.SUCCESS) break;
+                    assertEquals(group.title, PracticeSequence.Result.CONTINUE, reply.result);
+                    Xiangqi.Position black = session.beforeReply;
+                    if (black.inCheck(false)) continue;
+                    assertTrue(group.title, Xiangqi.isRed(black.at(reply.to)));
+                    PracticeExchange.Capture capture = PracticeExchange.bestCapture(black);
+                    assertNotNull(group.title, capture);
+                    assertTrue(capture.gain() > 0);
+                    assertEquals(capture, PracticeExchange.uniqueBestCapture(black));
+                    assertEquals(capture.from(), reply.from);
+                    assertEquals(capture.to(), reply.to);
+                    captures++;
+                }
+            }
+            assertTrue(group.title, captures > 0);
+        }
+    }
+
     @Test public void tacticalPreparationUsesARealCaptureBeforeTheScriptedAdvance() {
         String fen = "9/4k4/9/2N6/8p/4r2N1/6C2/3K5/9/9 w";
         Xiangqi.Position opening = Xiangqi.Position.fromFen(fen);
@@ -243,7 +311,7 @@ public class PracticeSequenceTest {
             PracticeGroup group = PracticeGroup.of(course, topic).get(0);
             PatternExercise puzzle = (PatternExercise) SequenceExercises.create(group, 5, 'R',
                     Collections.emptySet(), "", new Random(19));
-            assertEquals(group.title, 5, puzzle.limit);
+            assertEquals(group.title, CourseProgress.MultiStep.forTopic(topic).maximum, puzzle.limit);
             ExerciseReview saved = ExerciseReview.sequence(group, puzzle);
             ExerciseReview review = ExerciseReview.restore(saved.stored());
             PracticeSequence.Session session = review.openSequence(group).new Session();

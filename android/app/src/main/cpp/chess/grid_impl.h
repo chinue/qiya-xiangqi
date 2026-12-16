@@ -11,13 +11,7 @@ typedef struct {
   float slope, b;
   int length;
 } Line;
-typedef struct {
-  float a, b, c, d, e, f, g, h;
-} Project;
-typedef struct {
-  float x, y;
-} Point;
-
+#include "projection.h"
 static float clamp(float v, float hi) { return v < 0 ? 0 : v > hi ? hi : v; }
 static void pixel(const uint8_t *src, int w, float x, float y, uint8_t *out) {
   int u = (int)x, v = (int)y;
@@ -30,35 +24,6 @@ static void pixel(const uint8_t *src, int w, float x, float y, uint8_t *out) {
   }
 }
 
-// Unit square to quadrilateral, with the input coordinates scaled to 8 x 9.
-static int project(const Point q[4], Project *p) {
-  float a = q[1].x - q[2].x, b = q[3].x - q[2].x, c = q[1].y - q[2].y,
-        d = q[3].y - q[2].y;
-  float x = q[0].x - q[3].x - a, y = q[0].y - q[3].y - c;
-  float det = a * d - b * c;
-  if (fabsf(det) < 1e-5f)
-    return 0;
-  float g = (d * x - b * y) / det, h = (a * y - c * x) / det;
-  if (!(g > -.99f && h > -.99f && g + h > -.99f))
-    return 0;
-  *p = (Project){((1 + g) * q[1].x - q[0].x) / 8,
-                 ((1 + h) * q[3].x - q[0].x) / 9,
-                 q[0].x,
-                 ((1 + g) * q[1].y - q[0].y) / 8,
-                 ((1 + h) * q[3].y - q[0].y) / 9,
-                 q[0].y,
-                 g / 8,
-                 h / 9};
-  return 1;
-}
-static inline Point apply(const Project *p, float x, float y) {
-  float denom = p->g * x + p->h * y + 1;
-  if (fabsf(denom) < 1e-7f)
-    return (Point){NAN, NAN};
-  float z = 1.f / denom;
-  return (Point){(p->a * x + p->b * y + p->c) * z,
-                 (p->d * x + p->e * y + p->f) * z};
-}
 GRID_SCOPE int xq_warp(const uint8_t *src, int w, int h, const float corners[8],
                        uint8_t *dst, int dw, int dh, float step, float left,
                        float top, int border) {
@@ -288,7 +253,7 @@ static void shortlist(int *ranks, Point (*pool)[4], int n, const Point q[4],
   memcpy(pool[idx], q, sizeof(pool[idx]));
 }
 static int search(Line *hs, int nh, Line *vs, int nv, const uint8_t *map, int h,
-                  Point best[4]) {
+                  Point best[4], int wide) {
   // Refine several hypotheses so small errors in a long edge cannot discard the
   // board.
   enum { KEEP = 12 };
@@ -308,7 +273,7 @@ static int search(Line *hs, int nh, Line *vs, int nv, const uint8_t *map, int h,
       }
       for (int k = 0; k < nv; k++)
         for (int l = k + 1; l < nv; l++) {
-          if (fabsf(vs[k].slope - vs[l].slope) > .67f)
+          if (fabsf(vs[k].slope - vs[l].slope) > (wide ? 1.12f : .67f))
             continue;
           Point tl = cross(a, vs[k]), tr = cross(a, vs[l]);
           int swap = tl.x > tr.x;
@@ -323,8 +288,9 @@ static int search(Line *hs, int nh, Line *vs, int nv, const uint8_t *map, int h,
           Point bl = cross(b, vs[swap ? l : k]),
                 br = cross(b, vs[swap ? k : l]);
           float bottom = br.x - bl.x;
-          if (bl.x < -100 || br.x > 900 || bl.y > h + 40 || br.y > h + 40 ||
-              bottom < top * .68f || bottom > top * 1.85f)
+          if (bl.x < (wide ? -240 : -100) || br.x > (wide ? 1040 : 900) ||
+              bl.y > h + 40 || br.y > h + 40 || bottom < top * .68f ||
+              bottom > top * (wide ? 2.5f : 1.85f))
             continue;
           if (bl.y <= tl.y || br.y <= tr.y)
             continue;
@@ -434,7 +400,7 @@ static int evidence(const Point q[4], const uint8_t *gray, int h) {
 }
 static int alternative(const Line *hs, int nh, const Line *vs, int nv,
                        const uint8_t *map, const uint8_t *gray, int h,
-                       Point result[4]) {
+                       Point result[4], int wide) {
   enum { K = 32 };
   int ranks[K] = {0};
   Point pool[K][4] = {0};
@@ -452,7 +418,7 @@ static int alternative(const Line *hs, int nh, const Line *vs, int nv,
       for (int k = 0; k < nv; k++)
         for (int l = k + 1; l < nv; l++) {
           Line left = vs[k], right = vs[l];
-          if (fabsf(left.slope - right.slope) > .63f)
+          if (fabsf(left.slope - right.slope) > (wide ? 1.12f : .63f))
             continue;
           Point tl = cross(a, left), tr = cross(a, right);
           if (tl.x > tr.x) {
@@ -464,8 +430,9 @@ static int alternative(const Line *hs, int nh, const Line *vs, int nv,
           }
           Point bl = cross(b, left), br = cross(b, right);
           float top = tr.x - tl.x, bottom = br.x - bl.x;
-          if (top < 240 || bottom < .72f * top || bottom > 1.8f * top ||
-              bl.y <= tl.y || br.y <= tr.y)
+          if (top < 240 || bottom < .72f * top ||
+              bottom > (wide ? 2.5f : 1.8f) * top || bl.y <= tl.y ||
+              br.y <= tr.y)
             continue;
           float ratio = (top + bottom) / (bl.y + br.y - tl.y - tr.y);
           if (ratio < .56f || ratio > 1.87f)
@@ -493,9 +460,9 @@ static int alternative(const Line *hs, int nh, const Line *vs, int nv,
                          apply(&g, x1, y1), apply(&g, x0, y1)};
             if (!isfinite(q[0].x + q[1].x + q[2].x + q[3].x + q[0].y + q[1].y +
                           q[2].y + q[3].y) ||
-                q[0].x < -80 || q[1].x > 880 || q[3].x < -120 || q[2].x > 920 ||
-                q[0].y < -45 || q[1].y < -45 || q[2].y > h + 45 ||
-                q[3].y > h + 45)
+                q[0].x < -80 || q[1].x > 880 || q[3].x < (wide ? -240 : -120) ||
+                q[2].x > (wide ? 1040 : 920) || q[0].y < -45 || q[1].y < -45 ||
+                q[2].y > h + 45 || q[3].y > h + 45)
               continue;
             shortlist(ranks, pool, K, q, lattice(q, map, h, ranks[K - 1]));
           }
@@ -512,7 +479,7 @@ static int alternative(const Line *hs, int nh, const Line *vs, int nv,
   }
   return high;
 }
-static int fit_grid(uint8_t *buf, int height, Point best[4]) {
+static int fit_grid(uint8_t *buf, int height, Point best[4], int wide) {
   Line hs[MAX_LINES], vs[MAX_LINES];
   int size = W * height;
   int8_t *edges = (int8_t *)(buf + size);
@@ -520,12 +487,12 @@ static int fit_grid(uint8_t *buf, int height, Point best[4]) {
   memset(map, 0, 2 * size);
   int nh = trace(buf, height, 0, edges, map, hs);
   int nv = trace(buf, height, 1, edges, map + size, vs);
-  int high = search(hs, nh, vs, nv, map, height, best);
+  int high = search(hs, nh, vs, nv, map, height, best, wide);
   // Reopen only uncertain fits. Keep the original subpixel alignment if the
   // alternate grid differs by less than a quarter of a file at every corner.
   if (high < .79f * 152 * 255) {
     Point alt[4] = {0};
-    int v = alternative(hs, nh, vs, nv, map, buf, height, alt);
+    int v = alternative(hs, nh, vs, nv, map, buf, height, alt, wide);
     int old =
         high ? lattice(best, map, height, -1) + evidence(best, buf, height) : 0;
     float shift = 0;
@@ -541,7 +508,7 @@ static int fit_grid(uint8_t *buf, int height, Point best[4]) {
   return high;
 }
 static float xq_locate_scratch(const uint8_t *rgb, int w, int h,
-                               float corners[8], uint8_t *buf) {
+                               float corners[8], uint8_t *buf, int wide) {
   if (!rgb || !corners || !valid(w, h) || h * 10 <= w || h >= 8 * w)
     return -1;
   float scale = w / (float)W;
@@ -558,7 +525,7 @@ static float xq_locate_scratch(const uint8_t *rgb, int w, int h,
       buf[y * W + x] = (77 * p[0] + 150 * p[1] + 29 * p[2] + 128) >> 8;
     }
   Point best[4] = {0};
-  int high = fit_grid(buf, height, best);
+  int high = fit_grid(buf, height, best, wide);
   // In a strongly foreshortened view, trace from the distant edge first.
   // Returning corners in screen order preserves the public coordinate system.
   if (high > 0 && best[1].x - best[0].x > 1.10f * (best[2].x - best[3].x)) {
@@ -568,7 +535,7 @@ static float xq_locate_scratch(const uint8_t *rgb, int w, int h,
       buf[size - 1 - i] = t;
     }
     Point reverse[4] = {0};
-    int other = fit_grid(buf, height, reverse);
+    int other = fit_grid(buf, height, reverse, wide);
     if (other >= .43f * 152 * 255 && other >= .85f * high) {
       for (int i = 0; i < 4; i++) {
         Point v = reverse[(i + 2) % 4];

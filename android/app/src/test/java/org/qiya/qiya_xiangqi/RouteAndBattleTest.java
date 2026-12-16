@@ -8,6 +8,15 @@ import static org.junit.Assert.*;
 import static org.qiya.qiya_xiangqi.Xiangqi.cell;
 
 public class RouteAndBattleTest {
+    @Test public void editingUsesSavedNameAndUnnamedBoardsKeepTheLocalTimestamp() {
+        String automatic = "2026-12-16 08:30:00";
+        assertEquals("残局 · 双车", SavedPositions.suggestedName("残局 · 双车", automatic));
+        assertEquals("2026-12-10 10:12:34", SavedPositions.suggestedName("2026-12-10 10:12:34", automatic));
+        assertEquals(automatic, SavedPositions.suggestedName(null, automatic));
+        assertEquals(automatic, SavedPositions.suggestedName("  ", automatic));
+        assertEquals(automatic, SavedPositions.suggestedName("", automatic));
+    }
+
     @Test public void aLegalCaptureThatAlsoChecksDefeatsTheRoute() {
         char[] board = new char[Xiangqi.CELLS];
         board[cell(4, 9)] = 'K';
@@ -162,6 +171,22 @@ public class RouteAndBattleTest {
         assertNull(edit.warning());
         edit.redTurn = false;
         assertFalse(Xiangqi.Position.fromFen(edit.position().fen()).redTurn);
+    }
+
+    @Test public void standardOpeningReplacesOnlyTheDraftAndEmptiesTheTray() {
+        Xiangqi.Position source = Xiangqi.Position.fromFen("3k5/9/9/9/9/1R7/9/9/9/4K4 b");
+        PositionEditor edit = new PositionEditor(source);
+        edit.standardOpening();
+        assertEquals(Xiangqi.INITIAL_FEN, edit.position().fen());
+        assertTrue(edit.redTurn);
+        assertNull(edit.warning());
+        for (char piece : PositionEditor.TRAY.toCharArray()) assertEquals(0, edit.remaining(piece));
+        assertEquals('R', source.at(cell(1, 5)));
+        assertFalse(source.redTurn);
+        edit.clear();
+        assertEquals(5, edit.remaining('P'));
+        edit.standardOpening();
+        assertEquals(Xiangqi.INITIAL_FEN, edit.position().fen());
     }
 
     @Test public void editorCopiesThePositionAndClearsOnlyTheDraft() {

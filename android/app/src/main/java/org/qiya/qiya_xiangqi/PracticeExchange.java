@@ -17,6 +17,16 @@ final class PracticeExchange {
     }
 
     static Capture bestCapture(Xiangqi.Position position, int plies, String attackers) {
+        return bestCapture(position, plies, attackers, false);
+    }
+
+    // Tied material gains cannot explain why a particular lure was chosen.
+    static Capture uniqueBestCapture(Xiangqi.Position position) {
+        return bestCapture(position, MAX_RECAPTURES + 1, "kabnrcp", true);
+    }
+
+    private static Capture bestCapture(Xiangqi.Position position, int plies, String attackers, boolean unique) {
+        boolean tied = false;
         Capture best = null;
         for (int from = 0; from < Xiangqi.CELLS; from++) {
             if (!position.canSelect(from) || attackers.indexOf(Character.toLowerCase(position.at(from))) < 0) continue;
@@ -24,14 +34,20 @@ final class PracticeExchange {
                 char piece = position.at(to);
                 if (piece == 0 || Xiangqi.isRed(piece) == position.redTurn || Character.toLowerCase(piece) == 'k') continue;
                 int value = TacticalThreats.value(piece);
-                if (best != null && value <= best.gain()) continue;
+                if (best != null && (value < best.gain() || (!unique && value == best.gain()))) continue;
                 Xiangqi.Position captured = position.play(from, to);
                 if (captured == null) continue;
                 int gain = value - winningGainOn(captured, to, plies - 1);
-                if (gain > 0 && (best == null || gain > best.gain())) best = new Capture(from, to, gain);
+                if (gain <= 0) continue;
+                if (best == null || gain > best.gain()) {
+                    best = new Capture(from, to, gain);
+                    tied = false;
+                } else if (gain == best.gain()) {
+                    tied = true;
+                }
             }
         }
-        return best;
+        return unique && tied ? null : best;
     }
 
     static int winningGainOn(Xiangqi.Position position, int target) {

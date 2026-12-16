@@ -34,6 +34,7 @@ extern "C" {
 #define CHESS_MEMORY (-2)
 #define CHESS_NO_GRID (-3)
 #define CHESS_NO_PIECES (-4)
+// No consistent layout with exactly one king per palace could be established.
 #define CHESS_KINGS (-5)
 
 // One handle per concurrent caller. rotations = 1 or 4. selected may be NULL.
@@ -46,6 +47,8 @@ CHESS_API void *chess_create(int cpu_mask, int model, int rotations,
 // fen needs CHESS_FEN_CAP bytes. Output is normalized to red at the bottom.
 // Optional corners: TL,TR,BR,BL x/y pairs in source pixels.
 // Optional centers: 90 x/y pairs in SCREEN row-major order, (-1,-1) for empty.
+// Positive results satisfy material limits, palace and static placement rules.
+// This does not establish reachability or whether the side to move is in check.
 // Returns the number of recognized pieces or a negative CHESS_* error.
 CHESS_API int chess_run(void *handle, const unsigned char *rgb, int width,
                         int height, int stride, int red_to_move, char *fen,

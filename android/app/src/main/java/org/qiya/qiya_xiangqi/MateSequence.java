@@ -5,7 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-final class MateSequence extends PracticeSequence {
+class MateSequence extends PracticeSequence {
     final MateExercises.Pattern pattern;
     final char checker;
     final boolean continuous;

@@ -1,12 +1,11 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(qiya_hce LANGUAGES C CXX)
 
-set(CHESS_BACKEND neon CACHE STRING "" FORCE)
-set(CHESS_MODEL fallback CACHE STRING "" FORCE)
 set(BUILD_SHARED_LIBS ON)
 add_subdirectory(chess)
 target_sources(chess PRIVATE qiya_scan.c)
-target_compile_options(chess PRIVATE -O3)
+# Keep the hot NEON kernels at -O3. Limit code growth in board review and dispatch.
+set_property(SOURCE chess/chess.c DIRECTORY chess APPEND PROPERTY COMPILE_OPTIONS -Os)
 target_link_options(chess PRIVATE -Wl,-z,max-page-size=16384)
 target_link_libraries(chess PRIVATE jnigraphics)
 

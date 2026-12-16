@@ -12,7 +12,7 @@ import static org.junit.Assert.*;
 public class BeginnerCourseTest {
     @Test public void allCoursePositionsHaveLegalAndRelevantSolutions() {
         BeginnerCourse course = new BeginnerCourse();
-        int[] counts = {30, 0, 0, 30, 20, 20, 36, 34};
+        int[] counts = {30, 0, 0, 30, 20, 20, 56, 96, 0, 0, 0, 0};
         Set<String> ids = new HashSet<>();
         Set<String> positions = new HashSet<>();
         List<String> failures = new ArrayList<>();
@@ -22,6 +22,7 @@ public class BeginnerCourseTest {
                 Xiangqi.Position position = Xiangqi.Position.fromFen(lesson.fen);
                 String context = lesson.id + " " + lesson.fen + " " + lesson.from + "→" + lesson.to;
                 if (!ids.add(lesson.id) || !positions.add(lesson.fen)) failures.add("Duplicate: " + context);
+                if (lesson.tactic != null && lesson.tactic.hasShortcut(position)) failures.add("Direct capture: " + context);
                 if (position.inCheck(false)) failures.add("Black is already in check: " + context);
                 if ((topic == BeginnerCourse.Topic.ESCAPES) != position.inCheck(true)) {
                     failures.add("Unexpected red check state: " + context);
@@ -45,7 +46,7 @@ public class BeginnerCourseTest {
         assertEquals(List.of(BeginnerCourse.Topic.MOVES, BeginnerCourse.Topic.SAFE_CAPTURES,
                 BeginnerCourse.Topic.PROTECTION, BeginnerCourse.Topic.CAPTURES,
                 BeginnerCourse.Topic.ESCAPES, BeginnerCourse.Topic.MATES), BeginnerCourse.topics(false));
-        assertEquals(List.of(BeginnerCourse.Topic.FORKS, BeginnerCourse.Topic.DISCOVERIES), BeginnerCourse.topics(true));
+        assertEquals(List.of(BeginnerCourse.Topic.FORKS, BeginnerCourse.Topic.DISCOVERIES, BeginnerCourse.Topic.FINISHES), BeginnerCourse.topics(true));
         Lesson fork = course.group(BeginnerCourse.Topic.FORKS).get(0);
         assertSame(fork, course.find(fork.id, true));
         assertNull(course.find(fork.id, false));

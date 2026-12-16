@@ -3,4 +3,5 @@
     <string name="about_title">关于</string>
     <string name="about_release">版本号 %1$s\n发布日期 %2$s</string>
     <string name="version_unavailable">未知</string>
+    <string name="about_updates">精选更新</string>
 </resources>

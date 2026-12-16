@@ -21,8 +21,8 @@ final class CourseProgress {
         PROTECTION("保子", "multi-protection-steps", 9),
         MATE("杀法", "multi-mate-steps", 5),
         ESCAPE("应將", "multi-escape-steps", 5),
-        FORK("捉双", "multi-fork-steps", 5),
-        DISCOVERY("抽將", "multi-discovery-steps", 5);
+        FORK("捉双", "multi-fork-steps", 2),
+        DISCOVERY("抽將", "multi-discovery-steps", 3);
 
         final String label, key;
         final int maximum;
@@ -38,7 +38,7 @@ final class CourseProgress {
                 case MOVES -> MOVEMENT;
                 case PROTECTION -> PROTECTION;
                 case SAFE_CAPTURES -> CAPTURE;
-                case MATES -> MATE;
+                case MATES, FINISHES, COMBINATIONS, ADVANCED_MATES, CLASSICS -> MATE;
                 case ESCAPES -> ESCAPE;
                 case FORKS -> FORK;
                 case DISCOVERIES -> DISCOVERY;
@@ -101,7 +101,7 @@ final class CourseProgress {
     }
 
     int multiSteps(MultiStep practice) {
-        int stored = storage.getInt(practice.key, DEFAULT_MULTI_STEPS);
+        int stored = storage.getInt(practice.key, practice == MultiStep.DISCOVERY ? 2 : DEFAULT_MULTI_STEPS);
         return Math.max(2, Math.min(practice.maximum, stored));
     }
 
@@ -203,6 +203,21 @@ final class CourseProgress {
     String lastDrillBoard(MovementDrill drill) { return lastBoard(drillKey(drill)); }
 
     String lastGroupBoard(PracticeGroup group) { return lastBoard(group.key); }
+
+    List<String> recentTemplates(PracticeGroup group) {
+        String ids = storage.getString(group.key + ":templates", "");
+        List<String> result = new ArrayList<>();
+        if (!ids.isEmpty()) Collections.addAll(result, ids.split(","));
+        return result;
+    }
+
+    void rememberTemplate(PracticeGroup group, String id) {
+        List<String> recent = recentTemplates(group);
+        recent.remove(id);
+        recent.add(0, id);
+        storage.edit().putString(group.key + ":templates",
+                recent.stream().limit(4).collect(Collectors.joining(","))).apply();
+    }
 
     List<String> recentGroupBoards(PracticeGroup group) {
         List<String> recent = new ArrayList<>();
@@ -318,6 +333,74 @@ final class CourseProgress {
         update.apply();
     }
 
+    int studyTarget(MiddleStudy.Unit unit) {
+        return Math.min(2 * unit.cards.size(), storage.getInt(unit.key() + ":target", DEFAULT_DRILL_TARGET));
+    }
+
+    void setStudyTarget(MiddleStudy.Unit unit, int target) {
+        if (target > 2 * unit.cards.size()) throw new IllegalArgumentException("Not enough distinct cards");
+        setPracticeTarget(unit.key(), target);
+    }
+
+    private String studyKey(MiddleStudy.Unit unit, boolean multi) {
+        return unit.key() + (multi ? ":reason" : ":decision");
+    }
+
+    int studyCount(MiddleStudy.Unit unit, boolean multi) {
+        return Math.min(modeTarget(studyTarget(unit), multi),
+                storage.getStringSet(studyKey(unit, multi), Collections.emptySet()).size());
+    }
+
+    MiddleStudy.Card nextCard(MiddleStudy.Unit unit, boolean multi, java.util.Random random) {
+        String key = unit.key() + ":last";
+        List<String> recent = new ArrayList<>();
+        String saved = storage.getString(key, "");
+        if (!saved.isEmpty()) Collections.addAll(recent, saved.split(","));
+        MiddleStudy.Card card = unit.choose(storage.getStringSet(studyKey(unit, multi), Collections.emptySet()), recent, random);
+        recent.add(0, card.id());
+        storage.edit().putString(key, recent.stream().limit(4).collect(Collectors.joining(","))).apply();
+        return card;
+    }
+
+    boolean studyMissed(MiddleStudy.Card card, boolean multi) {
+        return storage.getBoolean("miss:" + card.id() + multi, false);
+    }
+
+    void studyResult(MiddleStudy.Card card, boolean multi, boolean correct) {
+        String mistake = "miss:" + card.id() + multi;
+        if (!correct) {
+            storage.edit().putBoolean(mistake, true).apply();
+            return;
+        }
+        String key = card.id().substring(0, card.id().lastIndexOf('-')) + (multi ? ":reason" : ":decision");
+        Set<String> done = new HashSet<>(storage.getStringSet(key, Collections.emptySet()));
+        done.add(card.id());
+        storage.edit().remove(mistake).putStringSet(key, done).apply();
+    }
+
+    int nextMiddleAssessment() {
+        int attempt = storage.getInt("middle-attempts", 0);
+        storage.edit().putInt("middle-attempts", attempt + 1).apply();
+        return attempt;
+    }
+
+    boolean canEnterAdvanced(BeginnerCourse course) {
+        if (middlePassed()) return true;
+        for (BeginnerCourse.Topic topic : BeginnerCourse.topics(true)) {
+            for (PracticeGroup group : PracticeGroup.of(course, topic)) {
+                if (groupCompleted(group) < groupTarget(group)) return false;
+            }
+        }
+        for (MiddleStudy.Unit unit : MiddleStudy.Unit.values()) {
+            if (!unit.advanced && studyCount(unit, false) + studyCount(unit, true) < studyTarget(unit)) return false;
+        }
+        return true;
+    }
+
+    boolean middlePassed() { return storage.getBoolean("middle-passed", false); }
+
+    void passMiddle() { storage.edit().putBoolean("middle-passed", true).apply(); }
+
     int nextAssessment() {
         int attempt = storage.getInt("assessment-attempts", 0);
         storage.edit().putInt("assessment-attempts", attempt + 1).apply();
@@ -328,6 +411,20 @@ final class CourseProgress {
         int opening = storage.getInt("assessment-short-game-openings", 0);
         storage.edit().putInt("assessment-short-game-openings", opening + 1).apply();
         return new ShortGame(opening);
+    }
+
+    boolean canEnterIntermediate(BeginnerCourse course) {
+        if (passed()) return true;
+        for (MovementDrill drill : MovementDrill.values()) {
+            if (drillCompleted(drill, course) < drillTarget(drill)) return false;
+        }
+        for (BeginnerCourse.Topic topic : BeginnerCourse.topics(false)) {
+            if (topic == BeginnerCourse.Topic.MOVES || !topic.listed()) continue;
+            for (PracticeGroup group : PracticeGroup.of(course, topic)) {
+                if (groupCompleted(group) < groupTarget(group)) return false;
+            }
+        }
+        return true;
     }
 
     boolean passed() { return storage.getBoolean("beginner-passed", false); }

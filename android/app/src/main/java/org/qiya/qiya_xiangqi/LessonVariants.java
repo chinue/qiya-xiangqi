@@ -37,6 +37,9 @@ final class LessonVariants {
             boolean underCheck = base.inCheck(true);
             for (int at : pawnSquares) {
                 if (board[at] != 0 || at == template.to) continue;
+                // A decorative pawn must not add a third, perpendicular target.
+                if (template.tactic != null && template.tactic.lineFork() &&
+                        (at / 9 == template.to / 9 || at % 9 == template.to % 9)) continue;
                 int file = at % Xiangqi.WIDTH;
                 if (at / Xiangqi.WIDTH < 5 &&
                         (board[Xiangqi.cell(file, 3)] == 'p' || board[Xiangqi.cell(file, 4)] == 'p')) continue;
@@ -44,6 +47,7 @@ final class LessonVariants {
                 Xiangqi.Position changed = Xiangqi.Position.fromBoard(board, true);
                 board[at] = 0;
                 if (!changed.hasValidPawns() || changed.inCheck(true) != underCheck || changed.inCheck(false) ||
+                        (template.tactic != null && template.tactic.hasShortcut(changed)) ||
                         !template.accepts(changed, template.from, template.to)) continue;
                 String fen = changed.fen();
                 if (recent.contains(fen)) continue;
@@ -54,7 +58,10 @@ final class LessonVariants {
             }
         }
         if (repeated != null) return repeated;
-        for (Lesson template : templates) if (!recent.contains(template.fen)) return template;
+        for (Lesson template : templates) {
+            if (recent.contains(template.fen)) continue;
+            if (template.tactic == null || !template.tactic.hasShortcut(Xiangqi.Position.fromFen(template.fen))) return template;
+        }
         throw new IllegalStateException("No alternate exercise for " + seeds.get(0).title);
     }
 }
