@@ -6,6 +6,9 @@
 *.swp
 .buildlog/
 .history
+/benchmarks
+/tmp
+/build
 /bin/**/*.apk
 /bin/**/*.zip
 .idea/
