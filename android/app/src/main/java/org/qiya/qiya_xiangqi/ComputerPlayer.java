@@ -162,9 +162,23 @@ final class ComputerPlayer {
                 return move.rootPosition == null || Repetition.forbidden(timeline, move.rootPosition) != null;
             });
             if (legal.isEmpty()) return null;
+            if (legal.size() > 1 && timeline.length >= 3 && Repetition.ahead(position)) {
+                int[] moves = legal.stream().mapToInt(m -> m.from * Xiangqi.CELLS + m.to).toArray();
+                int[] preferred = Repetition.preferProgress(position, timeline, moves,
+                        () -> System.nanoTime() - deadline >= 0 || Thread.currentThread().isInterrupted() || cancelled.getAsBoolean());
+                if (cancelled.getAsBoolean()) return null;
+                if (preferred != moves) {
+                    java.util.Arrays.sort(preferred);
+                    // Losing material or returning to a previous board can still force mate.
+                    for (Move m : legal)
+                        if (java.util.Arrays.binarySearch(preferred, m.id) < 0)
+                            m.bonus = -NOISE_BY_SKILL[parameters.skill()] - 12;
+                    legal.sort(Comparator.comparingInt(m -> -m.bonus));
+                }
+            }
             if (legal.size() == 1) return new int[]{legal.get(0).from, legal.get(0).to};
             for (Move move : legal) {
-                move.bonus = random.nextInt(NOISE_BY_SKILL[parameters.skill()] + 1);
+                move.bonus += random.nextInt(NOISE_BY_SKILL[parameters.skill()] + 1);
                 if (rookCannonEnding) {
                     int replyPlan = RookCannonEndgame.score(move.rootPosition);
                     if (replyPlan != RookCannonEndgame.UNAVAILABLE) {
@@ -204,8 +218,8 @@ final class ComputerPlayer {
             visit();
             long key = position.searchKey;
             path[ply] = position;
-            Integer repetition = repeatScore(ply);
-            if (repetition != null) return repetition;
+            Integer terminal = historyScore(ply);
+            if (terminal != null) return terminal;
             long context = contexts[ply] = Long.rotateLeft(contexts[ply - 1], 11) ^ path[ply - 1].searchKey;
             int slot = (int) key & (TABLE_SIZE - 1);
             Entry entry = table[slot];
@@ -266,8 +280,8 @@ final class ComputerPlayer {
         int quiet(Xiangqi.Position position, int alpha, int beta, int ply, int left) {
             visit();
             path[ply] = position;
-            Integer repetition = repeatScore(ply);
-            if (repetition != null) return repetition;
+            Integer terminal = historyScore(ply);
+            if (terminal != null) return terminal;
             boolean checked = position.inCheck(position.redTurn);
             int estimate = evaluate(position);
             if (rookCannonEnding) {
@@ -328,6 +342,23 @@ final class ComputerPlayer {
             return at < timeline.length ? timeline[at] : path[at - timeline.length + 1];
         }
 
+        private Integer historyScore(int ply) {
+            Integer repetition = repeatScore(ply);
+            if (repetition != null) return repetition;
+            int end = timeline.length - 1 + ply;
+            if (end < Xiangqi.QUIET_LIMIT) return null;
+            Xiangqi.Position here = path[ply];
+            Xiangqi.Position earlier = timelineAt(end - Xiangqi.QUIET_LIMIT);
+            // Captures are the only moves that change the number of pieces.
+            int removed = 0;
+            for (int i = 0; i < Xiangqi.CELLS; i++) {
+                if (earlier.at(i) != 0) removed++;
+                if (here.at(i) != 0) removed--;
+            }
+            if (removed != 0) return null;
+            return here.hasLegalMove() ? 0 : loss(here.inCheck(here.redTurn), ply);
+        }
+
         private Integer repeatScore(int ply) {
             long key = path[ply].searchKey;
             int previous = priorOccurrences.isEmpty() ? 0 : priorOccurrences.getOrDefault(key, 0);
@@ -339,7 +370,8 @@ final class ComputerPlayer {
             int start = Repetition.start(this::timelineAt, end, 2);
             if (start < 0) return null;
             Repetition.Ruling ruling = Repetition.assess(this::timelineAt, start, end);
-            if (ruling.attack == Repetition.Attack.IDLE) return 0;
+            if (ruling.attack == Repetition.Attack.IDLE)
+                return Repetition.repeatedLine(this::timelineAt, end, Repetition.GRACE_PLIES) ? 0 : null;
             return ruling.offenderRed == path[ply].redTurn ? -MATE + ply : MATE - ply;
         }
 

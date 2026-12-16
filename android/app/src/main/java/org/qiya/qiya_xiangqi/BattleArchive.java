@@ -34,7 +34,8 @@ final class BattleArchive {
         String settingKey() { return "auto-save-" + folder; }
     }
 
-    private static final int FORMAT = 0x51594231;
+    private static final int LEGACY_FORMAT = 0x51594231;
+    private static final int FORMAT = 0x51594232;
     private static final String EXTENSION = ".qyg";
     private static final Pattern NAME = Pattern.compile("\\d{4}(?:-\\d{2}){5}-\\d{3}");
     private final File directory;
@@ -77,7 +78,7 @@ final class BattleArchive {
         try {
             try (FileOutputStream stream = new FileOutputStream(pending);
                  DataOutputStream out = new DataOutputStream(new BufferedOutputStream(stream))) {
-                out.writeInt(FORMAT);
+                out.writeInt(game.legacyRepetition() ? LEGACY_FORMAT : FORMAT);
                 out.writeUTF(PositionCodec.store(game.positionAt(0).fen()));
                 out.writeUTF(game.outcome().name());
                 out.writeInt(game.plyCount());
@@ -99,11 +100,13 @@ final class BattleArchive {
         if (!NAME.matcher(name).matches()) throw new IOException("Invalid record name");
         File file = new File(folder(mode), name + EXTENSION);
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
-            if (in.readInt() != FORMAT) throw new IOException("Unknown battle record format");
+            int format = in.readInt();
+            if (format != FORMAT && format != LEGACY_FORMAT) throw new IOException("Unknown battle record format");
             String fen = PositionCodec.restoreFen(in.readUTF());
             Xiangqi.Outcome expected = Xiangqi.Outcome.valueOf(in.readUTF());
             Xiangqi.Game game = new Xiangqi.Game(fen,
-                    expected == Xiangqi.Outcome.NO_CAPTURE_DRAW || expected == Xiangqi.Outcome.MOVE_LIMIT);
+                    expected == Xiangqi.Outcome.NO_CAPTURE_DRAW || expected == Xiangqi.Outcome.MOVE_LIMIT,
+                    format == LEGACY_FORMAT);
             int moves = in.readInt();
             if (moves <= 0 || moves > file.length() / 2 || expected == Xiangqi.Outcome.PLAYING) {
                 throw new IOException("Invalid completed battle");

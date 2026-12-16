@@ -90,6 +90,8 @@ struct MainThread : public Thread {
   void search() override;
   void check_time();
 
+  Move comparedBest = MOVE_NONE, alternative = MOVE_NONE;
+  int scoreGap = 0;
   double previousTimeReduction;
   Value bestPreviousScore;
   Value bestPreviousAverageScore;

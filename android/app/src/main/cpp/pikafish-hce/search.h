@@ -97,10 +97,12 @@ struct LimitsType {
   }
 
   std::vector<Move> searchmoves;
+  std::vector<Move> preferred;
   TimePoint time[COLOR_NB], inc[COLOR_NB], npmsec, movetime, startTime;
   int movestogo, depth, mate, perft, infinite;
   int64_t nodes;
   bool silent = false;
+  bool compareMoves = false;
 };
 
 extern LimitsType Limits;

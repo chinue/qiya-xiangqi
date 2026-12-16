@@ -56,7 +56,6 @@ struct StateInfo {
   Bitboard   checkSquares[PIECE_TYPE_NB];
   bool       needSlowCheck;
   Piece      capturedPiece;
-  uint16_t   chased;
   Move       move;
 };
 
@@ -168,7 +167,7 @@ private:
   void move_piece(Square from, Square to);
   std::pair<Piece, int> light_do_move(Move m);
   void light_undo_move(Move m, Piece captured, int id = 0);
-  void set_chase_info(int d);
+  std::pair<uint16_t, uint16_t> chase_info(int d);
   bool chase_legal(Move m, Bitboard b) const;
   template<bool AfterMove>
   Key adjust_key60(Key k) const;

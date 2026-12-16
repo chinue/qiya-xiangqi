@@ -322,6 +322,7 @@ void MainThread::search() {
       return;
   }
 
+  comparedBest = alternative = MOVE_NONE;
   Color us = rootPos.side_to_move();
   Time.init(Limits, us, rootPos.game_ply());
   TT.new_search();
@@ -435,7 +436,7 @@ void Thread::search() {
               mainThread->iterValue[i] = mainThread->bestPreviousScore;
   }
 
-  size_t multiPV = size_t(Options["MultiPV"]);
+  size_t multiPV = Limits.compareMoves ? 2 : size_t(Options["MultiPV"]);
   Skill skill(Options["Skill Level"], Options["UCI_LimitStrength"] ? int(Options["UCI_Elo"]) : 0);
 
   // When playing with strength handicap enable MultiPV search that we will
@@ -561,7 +562,21 @@ void Thread::search() {
       }
 
       if (!Threads.stop)
+      {
           completedDepth = rootDepth;
+          // Only compare exact scores obtained in the same completed iteration.
+          if (mainThread && Limits.compareMoves && multiPV == 2) {
+              const RootMove& a = rootMoves[0];
+              const RootMove& b = rootMoves[1];
+              mainThread->alternative = MOVE_NONE;
+              if (!a.scoreLowerbound && !a.scoreUpperbound && !b.scoreLowerbound && !b.scoreUpperbound
+                  && std::abs(a.score) < VALUE_MATE_IN_MAX_PLY && std::abs(b.score) < VALUE_MATE_IN_MAX_PLY) {
+                  mainThread->comparedBest = a.pv[0];
+                  mainThread->alternative = b.pv[0];
+                  mainThread->scoreGap = int(a.score) - int(b.score);
+              }
+          }
+      }
 
       if (rootMoves[0].pv[0] != lastBestMove) {
          lastBestMove = rootMoves[0].pv[0];
@@ -1016,7 +1031,10 @@ moves_loop: // When in check, search starts here
 
     // Step 12. Loop through all pseudo-legal moves until no moves remain
     // or a beta cutoff occurs.
-    while ((move = mp.next_move(moveCountPruning)) != MOVE_NONE)
+    size_t rootIndex = rootNode ? thisThread->pvIdx : 0;
+    while ((move = rootNode && !Limits.preferred.empty()
+                   ? (rootIndex < thisThread->pvLast ? thisThread->rootMoves[rootIndex++].pv[0] : MOVE_NONE)
+                   : mp.next_move(moveCountPruning)) != MOVE_NONE)
     {
       assert(is_ok(move));
 

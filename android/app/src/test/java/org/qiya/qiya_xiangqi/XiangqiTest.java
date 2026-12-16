@@ -72,9 +72,10 @@ public class XiangqiTest {
                 new Xiangqi.Game("4k4/4R4/3RRR3/9/9/9/9/9/9/4K4 b").outcome());
     }
 
-    @Test public void thirdRepetitionDrawsAndRejectsFurtherMoves() {
+    @Test public void repeatedLineDrawsOnlyAfterTwoExtraRoundsAndRejectsFurtherMoves() {
         Xiangqi.Game game = new Xiangqi.Game(Xiangqi.INITIAL_FEN);
-        for (int repeat = 0; repeat < 2; repeat++) {
+        for (int repeat = 0; repeat < 3; repeat++) {
+            assertEquals(repeat == 2, game.drawWarning());
             assertTrue(game.play(cell(1, 9), cell(2, 7)));
             assertTrue(game.play(cell(1, 0), cell(2, 2)));
             assertTrue(game.play(cell(2, 7), cell(1, 9)));

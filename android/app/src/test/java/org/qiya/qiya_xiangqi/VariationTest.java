@@ -35,12 +35,16 @@ public class VariationTest {
         Xiangqi.Game game = new Xiangqi.Game(Xiangqi.INITIAL_FEN);
         horseCycle(game);
         horseCycle(game);
+        assertTrue(game.drawWarning());
+        horseCycle(game);
         assertEquals(Xiangqi.Outcome.REPETITION, game.outcome());
         assertTrue(game.playAt(0, cell(7, 9), cell(6, 7)));
         assertTrue(game.play(cell(7, 0), cell(6, 2)));
         assertTrue(game.play(cell(6, 7), cell(7, 9)));
         assertTrue(game.play(cell(6, 2), cell(7, 0)));
         assertEquals(Xiangqi.Outcome.PLAYING, game.outcome());
+        horseCycle(game);
+        assertTrue(game.drawWarning());
         horseCycle(game);
         assertEquals(Xiangqi.Outcome.REPETITION, game.outcome());
     }

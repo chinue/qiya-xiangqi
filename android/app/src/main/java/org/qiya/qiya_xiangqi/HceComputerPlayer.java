@@ -134,34 +134,62 @@ final class HceComputerPlayer {
 
     int[] choose(Xiangqi.Position[] timeline, int[] history, int level, ComputerPlayer.Parameters custom,
                  int timeoutMillis, BooleanSupplier cancelled) {
+        return choose(timeline, history, level, custom, timeoutMillis, cancelled, null);
+    }
+
+    int[] choose(Xiangqi.Position[] timeline, int[] history, int level, ComputerPlayer.Parameters custom,
+                 int timeoutMillis, BooleanSupplier cancelled, java.util.Random variety) {
         if (cancelled.getAsBoolean()) return null;
+        long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
         int fallbackLevel = Math.min(level, ComputerPlayer.HIGHEST);
         ComputerPlayer.Parameters parameters = custom == null ? defaults(level) : searchBudget(custom.depth(), custom.nodes());
         Xiangqi.Position current = timeline[timeline.length - 1];
-        int[] legal = legalMoves(current, timeline);
-        if (cancelled.getAsBoolean() || legal.length == 0) return null;
+        BooleanSupplier stop = () -> System.nanoTime() - deadline >= 0 ||
+                Thread.currentThread().isInterrupted() || cancelled.getAsBoolean();
+        int[] legal = legalMoves(current, timeline, stop);
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted() || legal.length == 0) return null;
         if (legal.length == 1) return unpack(legal[0]);
-        int win = immediateWin(current, legal, cancelled);
+        int win = immediateWin(current, legal, stop);
         if (cancelled.getAsBoolean()) return null;
         if (win >= 0) return unpack(win);
+        int[] preferred = Repetition.preferProgress(current, timeline, legal, stop);
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) return null;
+        if (System.nanoTime() - deadline >= 0) return unpack(preferred[0]);
         ACTIVE_SEARCHES.incrementAndGet();
         try {
             if (Library.LOADED && supported(timeline[0])) {
-                int move = nativeChoose(timeline[0].fen() + " - - 0 1", history, legal,
-                        parameters.depth(), parameters.nodes(), timeoutMillis, level == HIGHEST, cancelled);
+                int[] alternate = null;
+                if (variety != null && variety.nextInt(3) == 0) {
+                    // Reserve at least 90% of the remaining budget for the engine.
+                    long now = System.nanoTime();
+                    long cutoff = now + (deadline - now) / 10;
+                    if (MoveVariety.canCompare(current, () -> System.nanoTime() - cutoff >= 0 || stop.getAsBoolean()))
+                        alternate = new int[]{-1, 0};
+                }
+                if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) return null;
+                // searchHistory starts immediately after the last capture. Native replay rebuilds the clock.
+                String fen = timeline[0].fen() + " - - 0 1";
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) return cancelled.getAsBoolean() ? null : unpack(preferred[0]);
+                int move = nativeChoose(fen, history, legal, preferred == legal ? null : preferred,
+                        parameters.depth(), parameters.nodes(), remaining, level == HIGHEST, cancelled, alternate);
                 if (cancelled.getAsBoolean()) return null;
                 if (Arrays.binarySearch(legal, move) >= 0) {
                     if (LOGGED_NATIVE.compareAndSet(false, true)) Log.i(TAG, "Pikafish HCE search active");
-                    return unpack(move);
+                    if (variety != null && !stop.getAsBoolean())
+                        move = MoveVariety.select(timeline, preferred, move, alternate, level, variety, stop);
+                    return cancelled.getAsBoolean() ? null : unpack(move);
                 }
             }
-            return fallback.choose(timeline, fallbackLevel, parameters, timeoutMillis, cancelled);
         } catch (LinkageError unavailable) {
             Log.w(TAG, "Native search unavailable", unavailable);
-            return fallback.choose(timeline, fallbackLevel, parameters, timeoutMillis, cancelled);
         } finally {
             ACTIVE_SEARCHES.decrementAndGet();
         }
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) return null;
+        int millis = (int) ((deadline - System.nanoTime()) / 1_000_000L);
+        return millis > 0 ? fallback.choose(timeline, fallbackLevel, parameters, millis, cancelled)
+                : unpack(preferred[0]);
     }
 
     private static int immediateWin(Xiangqi.Position position, int[] legal, BooleanSupplier cancelled) {
@@ -177,6 +205,10 @@ final class HceComputerPlayer {
     }
 
     static int[] legalMoves(Xiangqi.Position position, Xiangqi.Position[] timeline) {
+        return legalMoves(position, timeline, () -> false);
+    }
+
+    private static int[] legalMoves(Xiangqi.Position position, Xiangqi.Position[] timeline, BooleanSupplier stop) {
         int[] moves = new int[Xiangqi.CELLS * Xiangqi.CELLS];
         int count = 0;
         for (int from = 0; from < Xiangqi.CELLS; from++) {
@@ -185,6 +217,8 @@ final class HceComputerPlayer {
                 Xiangqi.Position next = position.play(from, to);
                 if (next != null && Repetition.forbidden(timeline, next) == null) {
                     moves[count++] = encode(from, to);
+                    // A timeout must not look like a side with no legal move.
+                    if (stop.getAsBoolean()) return new int[]{moves[0]};
                 }
             }
         }
@@ -227,7 +261,7 @@ final class HceComputerPlayer {
         }
     }
 
-    private static native int nativeChoose(String fen, int[] history, int[] allowed, int depth, int nodes, int millis,
-                                           boolean dualThread, BooleanSupplier cancelled);
+    private static native int nativeChoose(String fen, int[] history, int[] allowed, int[] preferred, int depth, int nodes, long budgetNanos,
+                                           boolean dualThread, BooleanSupplier cancelled, int[] alternate);
     private static native int nativeCalibrate(BooleanSupplier cancelled);
 }

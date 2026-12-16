@@ -436,10 +436,14 @@ void Position::do_move(Move m, StateInfo& newSt, bool givesCheck) {
   st = &newSt;
   st->move = m;
 
-  // Increment ply counters. Clamp to 10 checks for each side in rule 60
+  // Increment ply counters.
   // In particular, rule60 will be reset to zero later on in case of a capture.
   ++gamePly;
+#ifdef QIYA_REPETITION
+  ++st->rule60; // The app counts checks exactly like other non-captures.
+#else
   st->rule60 += givesCheck && ++st->check10[sideToMove] > 10 ? -1 : 1;
+#endif
   ++st->pliesFromNull;
 
   Color us = sideToMove;
@@ -549,7 +553,9 @@ void Position::do_null_move(StateInfo& newSt) {
   st = &newSt;
 
   st->key ^= Zobrist::side;
-  ++st->rule60;
+#ifndef QIYA_REPETITION
+  ++st->rule60; // A null-move pruning probe is not a turn in the app.
+#endif
   prefetch(TT.first_entry(key()));
 
   st->pliesFromNull = 0;
@@ -770,28 +776,45 @@ void Position::light_undo_move(Move m, Piece captured, int id) {
 }
 
 
-/// Position::set_chase_info() sets the chase information from state st - d to state st
-
-void Position::set_chase_info(int d) {
-
-    // Grant each piece on board a unique id for each side
-    int whiteId = 0;
-    int blackId = 0;
+// Earlier StateInfo nodes are shared by search threads. Roll back on a
+// private position and accumulate both sides locally, without marking history.
+std::pair<uint16_t, uint16_t> Position::chase_info(int d) {
+    int whiteId = 0, blackId = 0;
+    std::fill_n(idBoard, SQUARE_NB, 0);
     for (Square s = SQ_A0; s <= SQ_I9; ++s)
         if (board[s] != NO_PIECE)
             idBoard[s] = color_of(board[s]) == WHITE ? whiteId++ : blackId++;
 
-    // Rollback until we reached st - d
-    for (int i = 0; i < d; ++i) {
-        uint16_t& chase = st->chased;
-        ChaseMap newChase = chased(~sideToMove);
+#ifdef QIYA_REPETITION
+    // The first move of the cycle is also the reply to its last move.
+    StateInfo* first = st;
+    for (int n = 1; n < d; ++n) first = first->previous;
+    const auto [piece, id] = light_do_move(first->move);
+    ChaseMap afterReply = chased(sideToMove);
+    light_undo_move(first->move, piece, id);
+#endif
+    uint16_t sides[2] = {0xFFFF, 0xFFFF};
+    for (int n = 0; n < d && (sides[0] || sides[1]); ++n) {
+        const bool check = bool(st->checkersBB);
+        ChaseMap attacks = chased(~sideToMove);
+#ifdef QIYA_REPETITION
+        ChaseMap nextReply = chased(sideToMove);
+#endif
         light_undo_move(st->move, st->capturedPiece);
         st = st->previous;
-        // Take the exact diff to detect the chase
-        chase = newChase & chased(sideToMove);
+        attacks & chased(sideToMove); // ChaseMap::operator& removes existing attack pairs.
+#ifdef QIYA_REPETITION
+        // Like Java evadedChase, require a new winning threat which the reply
+        // actually removes. A mixed check/chase line isn't a perpetual chase.
+        for (int i = 0; i < 4; ++i) afterReply.attacks[i] &= attacks.attacks[i];
+        if (check || !(uint16_t(attacks) & ~uint16_t(afterReply))) sides[n % 2] = 0;
+        afterReply = nextReply;
+#else
+        if (ChaseWithCheck || !check) sides[n % 2] &= uint16_t(attacks);
+#endif
     }
+    return {sides[0], sides[1]};
 }
-
 
 /// Position::chase_legal() tests whether a pseudo-legal move is chase legal
 
@@ -822,14 +845,17 @@ bool Position::chase_legal(Move m, Bitboard b) const {
 ChaseMap Position::chased(Color c) {
 
     ChaseMap chase;
-    if (st->move == MOVE_NONE)
-        return chase;
-
-    // Checkers bitboard for both side
+#ifdef QIYA_REPETITION
+    // A capture that leaves an existing check unresolved cannot chase or
+    // defend a piece. Match Java's legality test on both sides of the exchange.
+    const Bitboard checkUs = 0, checkThem = 0;
+#else
+    if (st->move == MOVE_NONE) return chase;
     Bitboard checkUs = st->checkersBB;
     Bitboard checkThem = checkers_to(sideToMove, square<KING>(~sideToMove));
     if (c != sideToMove)
         std::swap(checkUs, checkThem);
+#endif
 
     std::swap(c, sideToMove);
 
@@ -881,6 +907,7 @@ ChaseMap Position::chased(Color c) {
 
                 if (trueChase)
                 {
+#ifndef QIYA_REPETITION
                     // Exclude mutual/symmetric attacks except pins
                     if (attackerType == type_of(piece_on(to)))
                     {
@@ -891,6 +918,7 @@ ChaseMap Position::chased(Color c) {
                         sideToMove = ~sideToMove;
                     }
                     else
+#endif
                         chase |= make_chase(idBoard[to], idBoard[from]);
                 }
             }
@@ -903,19 +931,51 @@ ChaseMap Position::chased(Color c) {
 }
 
 
+#ifdef QIYA_REPETITION
+// Keep the Android search's normal draw threshold in sync with Repetition.java.
+// pliesFromNull bounds the linked history so null moves cannot create a cycle.
+static bool repeated_line(const StateInfo* state, int end) {
+    constexpr int grace = 4;
+    const StateInfo* offset = state;
+    for (int period = 1; 2 * period + grace <= end; ++period) {
+        offset = offset->previous;
+        if (period < 4 || period % 2 || offset->key != state->key) continue;
+        const StateInfo* a = state;
+        const StateInfo* b = offset;
+        int matched = 0;
+        while (matched < period + grace) {
+            a = a->previous;
+            b = b->previous;
+            if (a->key != b->key) break;
+            ++matched;
+        }
+        if (matched == period + grace) return true;
+    }
+    return false;
+}
+#endif
+
 /// Position::rule_judge() tests whether the position may end the game by draw repetition, rule 60,
 /// perpetual check repetition or perpetual chase repetition that allows a player to claim a game result.
 
 bool Position::rule_judge(Value& result, int ply) const {
 
-    // Restore rule 60 by adding back the checks, if rule 60 is disabled, reset rule 60 to zero
+#ifdef QIYA_REPETITION
+    const int end = std::min(st->rule60, st->pliesFromNull);
+#else
     int end = st->pliesFromNull;
     if (EnableRule60)
         end = std::min(std::max(0, 2 * (st->check10[WHITE] - 10)) + st->rule60
                      + std::max(0, 2 * (st->check10[BLACK] - 10)), end);
     else
         st->rule60 = 0;
+#endif
 
+#ifdef QIYA_REPETITION
+    constexpr bool strict = true;
+#else
+    const bool strict = StrictThreeFold;
+#endif
     if (end >= 4 && filter[st->key])
     {
         int cnt = 0;
@@ -930,11 +990,16 @@ bool Position::rule_judge(Value& result, int ply) const {
 
             // Return a score if a position repeats once earlier but strictly
             // after the root, or repeats twice before or at the root.
-            if (stp->key == st->key && ++cnt == (!StrictThreeFold && ply > i ? 1 : 2))
+            if (stp->key == st->key && ++cnt == (!strict && ply > i ? 1 : 2))
             {
                 if (perpetualThem || perpetualUs)
                 {
+#ifdef QIYA_REPETITION
+                    // When both sides check continuously the last mover loses.
+                    result = perpetualThem ? mate_in(ply) : mated_in(ply);
+#else
                     result = !perpetualUs ? mate_in(ply) : !perpetualThem ? mated_in(ply) : VALUE_DRAW;
+#endif
                     return true;
                 }
 
@@ -942,33 +1007,13 @@ bool Position::rule_judge(Value& result, int ply) const {
                 Position rollback;
                 memcpy((void *)&rollback, (const void *)this, offsetof(Position, filter));
 
-                // Set up chase information
-                rollback.set_chase_info(i);
-
-                // Chasing detection
-                cnt = 0;
-                stp = st;
-                uint16_t chaseThem = ChaseWithCheck || !st->checkersBB ? st->chased : 0xFFFF;
-                uint16_t chaseUs = ChaseWithCheck || !st->previous->checkersBB ? st->previous->chased : 0xFFFF;
-
-                for (int j = 2; j <= i; j += 2)
-                {
-                    stp = stp->previous->previous;
-                    // Chase stops after i moves
-                    if (j != i && (ChaseWithCheck || !stp->checkersBB))
-                        chaseThem &= stp->chased;
-
-                    // Return a score if a position repeats once earlier but strictly
-                    // after the root, or repeats twice before or at the root.
-                    if (stp->key == st->key && ++cnt == (!StrictThreeFold && ply > i ? 1 : 2))
-                    {
-                        result = (chaseThem || chaseUs) ? (!chaseUs ? mate_in(ply) : !chaseThem ? mated_in(ply) : VALUE_DRAW) : VALUE_DRAW;
-                        return true;
-                    }
-
-                    if (j + 1 <= i && (ChaseWithCheck || !stp->previous->checkersBB))
-                        chaseUs &= stp->previous->chased;
-                }
+                const auto [chaseThem, chaseUs] = rollback.chase_info(i);
+                result = !chaseUs && chaseThem ? mate_in(ply)
+                       : !chaseThem && chaseUs ? mated_in(ply) : VALUE_DRAW;
+#ifdef QIYA_REPETITION
+                if (result == VALUE_DRAW && !repeated_line(st, end)) break; // Still check the quiet limit.
+#endif
+                return true;
             }
 
             if (i + 1 <= end)

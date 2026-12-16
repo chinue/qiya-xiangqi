@@ -6,6 +6,11 @@ import static org.junit.Assert.*;
 import static org.qiya.qiya_xiangqi.Xiangqi.cell;
 
 public class SpokenNotationTest {
+    @Test public void repetitionWarningAndFinalDrawUseChessPronunciation() {
+        assertEquals("双方崇复走棋，请在两个回合内变招。", VoiceCopy.forSynthesis(VoiceCopy.DRAW_WARNING));
+        assertEquals("双方继续崇复走棋，判为平局。", VoiceCopy.forSynthesis(VoiceCopy.LOOP_DRAW.speech));
+    }
+
     @Test public void captureAndCheckUseTheSameSpeechAsTheDeviceTrial() {
         Xiangqi.Position before = Xiangqi.Position.fromFen(Xiangqi.INITIAL_FEN)
                 .play(cell(1, 7), cell(4, 7)).play(cell(1, 0), cell(2, 2))

@@ -84,6 +84,12 @@ void TranspositionTable::resize(size_t mbSize) {
 //  in a multi-threaded way.
 
 void TranspositionTable::clear() {
+  // Avoid creating a worker for every grade change in a single-thread match.
+  if (Options["Threads"] == 1) {
+      std::memset(table, 0, clusterCount * sizeof(Cluster));
+      return;
+  }
+
 
   std::vector<std::thread> threads;
 

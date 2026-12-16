@@ -1,6 +1,7 @@
 package org.qiya.qiya_xiangqi;
 
 import java.util.function.IntFunction;
+import java.util.function.BooleanSupplier;
 
 final class Repetition {
     enum Attack { IDLE, CHASE, CHECK }
@@ -17,7 +18,95 @@ final class Repetition {
         }
     }
 
-    // A warning uses one completed cycle, a result uses two.
+    static final int GRACE_PLIES = 4;
+
+    // Match every position in two consecutive cycles and any extra grace plies.
+    // Reading only the active line automatically resets this on a deviation or rewind.
+    static boolean repeatedLine(IntFunction<Xiangqi.Position> positions, int end, int extra) {
+        for (int period = 4; 2 * period + extra <= end; period += 2) {
+            int first = end - 2 * period - extra;
+            int i = end;
+            while (i >= first + period &&
+                    positions.apply(i).searchKey == positions.apply(i - period).searchKey) i--;
+            if (i < first + period) return true;
+        }
+        return false;
+    }
+
+    static boolean ahead(Xiangqi.Position p) {
+        int lead = 0;
+        for (int at = 0; at < Xiangqi.CELLS; at++) {
+            char piece = p.at(at);
+            if (piece != 0) lead += (Xiangqi.isRed(piece) == p.redTurn ? 1 : -1) * TacticalThreats.value(piece);
+        }
+        return lead >= TacticalThreats.value('N');
+    }
+
+    // A new position can still give the opponent a one-move return to the old line.
+    private static boolean returnsToHistory(Xiangqi.Position[] history, Xiangqi.Position next, BooleanSupplier stop) {
+        for (int i = history.length - 2; i >= 0; i -= 2)
+            if (next.searchKey == history[i].searchKey) return true;
+        outer: for (int i = history.length - 3; i >= 0; i -= 2) {
+            if (stop.getAsBoolean()) return false;
+            Xiangqi.Position old = history[i];
+            int from = -1, to = -1;
+            for (int at = 0; at < Xiangqi.CELLS; at++) {
+                if (next.at(at) == old.at(at)) continue;
+                if (next.canSelect(at) && old.at(at) == 0 && from < 0) from = at;
+                else if (next.at(at) == 0 && old.at(at) != 0 && to < 0) to = at;
+                else continue outer;
+            }
+            if (from < 0 || to < 0 || next.at(from) != old.at(to)) continue;
+            Xiangqi.Position reply = next.play(from, to);
+            if (reply != null && reply.searchKey == old.searchKey) return true;
+        }
+        return false;
+    }
+
+    // Root preference shared by both engines. Never restrict the referee's legal moves.
+    static int[] preferProgress(Xiangqi.Position current, Xiangqi.Position[] history, int[] moves) {
+        return preferProgress(current, history, moves, () -> false);
+    }
+
+    static int[] preferProgress(Xiangqi.Position current, Xiangqi.Position[] history, int[] moves, BooleanSupplier stop) {
+        if (history.length < 3 || moves.length < 2 || !ahead(current) || current.inCheck(current.redTurn)) return moves;
+        int[] fresh = new int[moves.length];
+        int count = 0;
+        for (int move : moves) {
+            if (stop.getAsBoolean()) return moves;
+            int to = move % Xiangqi.CELLS;
+            if (current.at(to) != 0 || !returnsToHistory(history, current.play(move / Xiangqi.CELLS, to), stop))
+                fresh[count++] = move;
+        }
+        if (count == moves.length) return moves;
+        // Safety determines whether to avoid loops, never which fresh moves
+        // deserve a search. A sacrifice can be the only forced mate.
+        for (int i = 0; i < count; i++) {
+            if (stop.getAsBoolean()) return moves;
+            int to = fresh[i] % Xiangqi.CELLS;
+            Xiangqi.Position next = current.play(fresh[i] / Xiangqi.CELLS, to);
+            if (safeAlternative(next, current.at(to), stop) && !stop.getAsBoolean())
+                return java.util.Arrays.copyOf(fresh, count);
+        }
+        return moves;
+    }
+
+    static boolean safeAlternative(Xiangqi.Position next, char taken, BooleanSupplier stop) {
+        if (!next.hasLegalMove()) return true;
+        for (int at = 0; at < Xiangqi.CELLS; at++) {
+            if (!next.canSelect(at)) continue;
+            for (int to : next.candidateSquares(at)) {
+                if (stop.getAsBoolean()) return false;
+                Xiangqi.Position response = next.play(at, to);
+                if (response == null) continue;
+                if (!response.hasLegalMove()) return false;
+                int gain = TacticalThreats.value(next.at(to)) - TacticalThreats.value(taken);
+                if (gain > 0 && PracticeExchange.winningGainOn(response, to, PracticeExchange.MAX_RECAPTURES, stop) < gain) return false;
+            }
+        }
+        return true;
+    }
+
     static int start(IntFunction<Xiangqi.Position> positions, int ply, int matches) {
         long key = positions.apply(ply).searchKey;
         for (int earlier = ply - 2; earlier >= 0; earlier -= 2) {

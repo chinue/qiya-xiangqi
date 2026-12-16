@@ -128,6 +128,8 @@ final class VoiceCopy {
     }
 
     static final VoiceCopy RESET_BOARD = new VoiceCopy("棋盘已重摆。", "棋盘已崇摆。");
+    static final String DRAW_WARNING = "双方重复走棋，请在两个回合内变着。";
+    static final VoiceCopy LOOP_DRAW = new VoiceCopy("双方继续重复走棋，判和。");
     static final VoiceCopy REPETITION_DRAW = new VoiceCopy("三次重复局面，判和。");
     static final VoiceCopy NO_CAPTURE_DRAW = new VoiceCopy("连续 60 回合无吃子，判和。", "本局判和。");
     static final VoiceCopy MOVE_LIMIT = new VoiceCopy("已到 250 回合上限，本局未决。", "本局结束。");

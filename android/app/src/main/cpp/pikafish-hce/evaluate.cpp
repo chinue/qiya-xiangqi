@@ -359,7 +359,7 @@ Value Eval::evaluate(const Position& pos, int* complexity) {
       *complexity = abs(v - pos.material_diff());
 
   // Damp down the evaluation linearly when shuffling
-  v = v * (rule60_a - pos.rule60_count()) / rule60_b;
+  v = v * std::max(0, rule60_a - pos.rule60_count()) / rule60_b;
 
   // Guarantee evaluation does not hit the mate range
   v = std::clamp(v, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);

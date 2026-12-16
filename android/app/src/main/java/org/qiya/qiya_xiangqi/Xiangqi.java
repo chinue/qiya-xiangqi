@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class Xiangqi {
+    static final int QUIET_LIMIT = 120;
     static final int WIDTH = 9;
     static final int HEIGHT = 10;
     static final int CELLS = WIDTH * HEIGHT;
@@ -403,6 +404,9 @@ final class Xiangqi {
         private final List<Ply> moves = new ArrayList<>();
         private final Position initial;
         private final boolean battleLimits;
+        private final boolean legacyRepetition;
+        private int graceRemaining;
+        private boolean restoredLegacyDraw;
         private Position position;
         private Outcome outcome = Outcome.PLAYING;
         private Repetition.Ruling ruling;
@@ -412,6 +416,11 @@ final class Xiangqi {
         }
 
         Game(String fen, boolean battleLimits) {
+            this(fen, battleLimits, false);
+        }
+
+        Game(String fen, boolean battleLimits, boolean legacyRepetition) {
+            this.legacyRepetition = legacyRepetition;
             initial = Position.fromFen(fen);
             this.battleLimits = battleLimits;
             update(initial);
@@ -420,6 +429,19 @@ final class Xiangqi {
         Position position() { return position; }
         Outcome outcome() { return outcome; }
         Repetition.Ruling ruling() { return ruling; }
+        boolean drawWarning() { return graceRemaining() == Repetition.GRACE_PLIES; }
+        int graceRemaining() { return outcome == Outcome.PLAYING ? graceRemaining : 0; }
+
+        // An activity saved by the old referee may already have ended on
+        // the third occurrence. Preserve that verdict only for this endpoint.
+        void restoreDraw(boolean completed) {
+            if (completed && outcome == Outcome.PLAYING && ruling != null && ruling.attack == Repetition.Attack.IDLE
+                    && Repetition.start(this::positionAt, moves.size(), 2) >= 0) {
+                restoredLegacyDraw = true;
+                outcome = Outcome.REPETITION;
+            }
+        }
+        boolean legacyRepetition() { return legacyRepetition || restoredLegacyDraw; }
 
         Position[] searchHistory(int ply) {
             int first = ply;
@@ -473,6 +495,8 @@ final class Xiangqi {
         private void update(Position next) {
             position = next;
             ruling = null;
+            graceRemaining = 0;
+            restoredLegacyDraw = false;
             outcome = Outcome.PLAYING;
             if (!next.hasLegalMove()) {
                 outcome = next.inCheck(next.redTurn) ? Outcome.CHECKMATE : Outcome.STALEMATE;
@@ -483,12 +507,24 @@ final class Xiangqi {
                 int third = Repetition.start(this::positionAt, moves.size(), 2);
                 ruling = Repetition.assess(this::positionAt, third < 0 ? twice : third, moves.size());
                 if (third >= 0) {
-                    outcome = ruling.attack == Repetition.Attack.IDLE ? Outcome.REPETITION : Outcome.REPETITION_LOSS;
-                    return;
+                    if (ruling.attack != Repetition.Attack.IDLE) {
+                        outcome = Outcome.REPETITION_LOSS;
+                        return;
+                    }
+                    if (legacyRepetition || Repetition.repeatedLine(this::positionAt, moves.size(), Repetition.GRACE_PLIES)) {
+                        outcome = Outcome.REPETITION;
+                        return;
+                    }
+                    for (int extra = Repetition.GRACE_PLIES - 1; extra >= 0; extra--) {
+                        if (Repetition.repeatedLine(this::positionAt, moves.size(), extra)) {
+                            graceRemaining = Repetition.GRACE_PLIES - extra;
+                            break;
+                        }
+                    }
                 }
             }
             if (battleLimits && plyCount() > 0) {
-                if (moveAt(plyCount()).quietPlies >= 120) outcome = Outcome.NO_CAPTURE_DRAW;
+                if (moveAt(plyCount()).quietPlies >= QUIET_LIMIT) outcome = Outcome.NO_CAPTURE_DRAW;
                 else if (plyCount() >= 500) outcome = Outcome.MOVE_LIMIT;
             }
         }

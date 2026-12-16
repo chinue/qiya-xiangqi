@@ -92,6 +92,44 @@ public class BattleArchiveTest {
         assertEquals("本局结束。", VoiceCopy.forSynthesis(VoiceCopy.MOVE_LIMIT.speech));
     }
 
+    @Test public void replaysBothLegacyAndCurrentRepetitionRules() throws IOException {
+        BattleArchive archive = new BattleArchive(temporary.getRoot());
+        for (boolean legacy : new boolean[]{true, false}) {
+            Xiangqi.Game game = new Xiangqi.Game(Xiangqi.INITIAL_FEN, true, legacy);
+            for (int i = 0; i < (legacy ? 2 : 3); i++) {
+                assertTrue(game.play(82, 65));
+                assertTrue(game.play(1, 20));
+                assertTrue(game.play(65, 82));
+                assertTrue(game.play(20, 1));
+            }
+            var mode = BattleArchive.Mode.COMPUTER_COMPUTER;
+            Xiangqi.Game copy = archive.open(mode, archive.save(mode, game, 1800000000000L));
+            assertEquals(legacy ? 8 : 12, copy.plyCount());
+            assertEquals(legacy, copy.legacyRepetition());
+            assertEquals(Xiangqi.Outcome.REPETITION, copy.outcome());
+        }
+    }
+
+    @Test public void restoredLegacyEndpointCanBeArchivedAndReopened() throws IOException {
+        var game = new Xiangqi.Game(Xiangqi.INITIAL_FEN, true);
+        for (int i = 0; i < 2; i++) {
+            assertTrue(game.play(82,65));
+            assertTrue(game.play(1,20));
+            assertTrue(game.play(65,82));
+            assertTrue(game.play(20,1));
+        }
+        game.restoreDraw(true);
+        assertTrue(game.legacyRepetition());
+        var archive = new BattleArchive(temporary.getRoot());
+        var mode = BattleArchive.Mode.TWO_PLAYER;
+        var restored = archive.open(mode, archive.save(mode, game, 1800000000000L));
+        assertTrue(restored.legacyRepetition());
+        assertEquals(Xiangqi.Outcome.REPETITION, restored.outcome());
+        assertTrue(game.playAt(7, 27, 36));
+        assertFalse(game.legacyRepetition());
+        assertEquals(Xiangqi.Outcome.PLAYING, game.outcome());
+    }
+
     private static Xiangqi.Game finishedGame() {
         Xiangqi.Game game = new Xiangqi.Game("4k4/R8/3a2R2/9/9/9/9/2p6/9/5K3 w");
         assertTrue(game.play(cell(0, 1), cell(1, 1)));

@@ -187,6 +187,12 @@ void ThreadPool::start_thinking(Position& pos, StateListPtr& states,
           || std::count(limits.searchmoves.begin(), limits.searchmoves.end(), m))
           rootMoves.emplace_back(m);
 
+  // Seed the first iteration only. Search scores take priority thereafter.
+  if (!limits.preferred.empty())
+      std::stable_partition(rootMoves.begin(), rootMoves.end(), [&](const auto& m) {
+          return std::count(limits.preferred.begin(), limits.preferred.end(), m.pv[0]) != 0;
+      });
+
   // After ownership transfer 'states' becomes empty, so if we stop the search
   // and call 'go' again without setting a new position states.get() == NULL.
   assert(states.get() || setupStates.get());

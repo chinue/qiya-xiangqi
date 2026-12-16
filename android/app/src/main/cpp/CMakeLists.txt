@@ -30,7 +30,7 @@ add_library(qiya_hce SHARED
     pikafish-hce/ucioption.cpp)
 
 target_compile_features(qiya_hce PRIVATE cxx_std_17)
-target_compile_definitions(qiya_hce PRIVATE NDEBUG USE_POPCNT)
+target_compile_definitions(qiya_hce PRIVATE NDEBUG USE_POPCNT QIYA_REPETITION)
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     target_compile_definitions(qiya_hce PRIVATE IS_64BIT)
 endif()

@@ -80,6 +80,7 @@ public final class MainActivity extends Activity {
     private static final String SPEECH_RATE_KEY = "voice-rate";
     private static final String HINT_MINIMUM_LEVEL_KEY = "hint-minimum-level";
     private static final float[] SPEECH_RATES = {0.5f, 0.8f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f};
+    private static final String VARIETY_KEY = "machine-variety";
     private static final String MACHINE_DELAY_KEY = "machine-delay-millis";
     private static final int MACHINE_VOICE_MIN_DELAY = 1_600;
     private static final int[] MACHINE_DELAYS = {
@@ -241,6 +242,7 @@ public final class MainActivity extends Activity {
             state.putLong("search-time", lastComputerSearchNanos);
             state.putBoolean("search-red", lastComputerSearchRed);
             state.putString("feedback", battleFeedback.display);
+            state.putBoolean("repetition-draw", game.outcome() == Xiangqi.Outcome.REPETITION);
             state.putBoolean("repetition-loss", game.outcome() == Xiangqi.Outcome.REPETITION_LOSS);
             int[] moves = new int[game.plyCount()];
             for (int ply = 1; ply <= moves.length; ply++) {
@@ -461,6 +463,8 @@ public final class MainActivity extends Activity {
                 lastFrom = move / Xiangqi.CELLS;
                 lastTo = move % Xiangqi.CELLS;
             }
+            game.restoreDraw(state.getBoolean("repetition-draw",
+                    VoiceCopy.REPETITION_DRAW.display.equals(state.getString("feedback"))));
             if (state.getBoolean("repetition-loss") && game.outcome() == Xiangqi.Outcome.PLAYING) {
                 Repetition.Ruling blocked = game.blockedRepetition();
                 if (blocked != null) game.forfeitRepetition(blocked);
@@ -903,6 +907,15 @@ public final class MainActivity extends Activity {
         add(body, labeledButton(R.drawable.ic_learn, "练习题量", MINT, GREEN,
                 () -> askParent(this::showPracticeSettings)), 5);
         add(body, labeledButton(R.drawable.ic_next, "多步练习步数", MINT, GREEN, this::showMultiStepSettings), 5);
+        Switch variety = new Switch(this);
+        variety.setText(R.string.machine_variety);
+        variety.setTextColor(GREEN);
+        variety.setMinHeight(dp(48));
+        variety.setPadding(dp(12), 0, dp(12), 0);
+        variety.setBackground(background(MINT, 13));
+        variety.setChecked(settings.getBoolean(VARIETY_KEY, true));
+        variety.setOnCheckedChangeListener((v, enabled) -> settings.edit().putBoolean(VARIETY_KEY, enabled).apply());
+        add(body, variety, 5);
         boolean advancedHints = settings.getBoolean("advanced-hints", true);
         add(body, labeledButton(R.drawable.ic_hint, "高级解题提示 · " + (advancedHints ? "开" : "关"), MINT, GREEN, () -> {
             settings.edit().putBoolean("advanced-hints", !advancedHints).apply();
@@ -1669,8 +1682,11 @@ public final class MainActivity extends Activity {
     private void queueComputerTurn() {
         if (!canComputerMove()) return;
         clock.removeCallbacks(opponentTurn);
-        if (machineMatch) clock.postDelayed(opponentTurn, machineDelay());
-        else if (shortGame != null) clock.postDelayed(opponentTurn, 420);
+        if (machineMatch) {
+            int delay = machineDelay();
+            if (game.graceRemaining() > 0) delay = Math.max(delay, game.drawWarning() ? 1800 : 600);
+            clock.postDelayed(opponentTurn, delay);
+        } else if (shortGame != null) clock.postDelayed(opponentTurn, 420);
         else clock.post(opponentTurn);
     }
 
@@ -2005,14 +2021,15 @@ public final class MainActivity extends Activity {
 
     private void jumpToMove(int ply) {
         if (ply < 0 || ply > game.plyCount() || ply == displayedPly()) return;
-        if (machineMatch) cancelComputerTurn();
+        // An in-flight human-vs-computer search also becomes stale while reviewing.
+        cancelComputerTurn();
         reviewPly = ply == game.plyCount() ? -1 : ply;
         selected = -1;
         clearBattleHint();
         board.clearTacticNotice();
         renderBattleReview();
         renderGameControls();
-        if (machineMatch) queueComputerTurn();
+        if (reviewPly < 0) queueComputerTurn();
         if (ply == 0) {
             moveScroll.smoothScrollTo(0, 0);
         } else {
@@ -2092,6 +2109,8 @@ public final class MainActivity extends Activity {
         if (!live) status += machineMatch && !machinePaused ? " · 回到最新着法继续" : " · 可续走";
         String warning = live && game.outcome() == Xiangqi.Outcome.PLAYING ? repetitionWarning() : null;
         if (warning != null) status += " · " + warning;
+        else if (live && game.graceRemaining() > 0)
+            status += " · 请变着，再重复 " + game.graceRemaining() + " 步将判和";
         else if (live && game.outcome() == Xiangqi.Outcome.PLAYING &&
                 !battleFeedback.display.equals("轮到你啦。") &&
                 !battleFeedback.display.equals(turn) &&
@@ -2482,6 +2501,7 @@ public final class MainActivity extends Activity {
             return;
         }
         int request = ++computerRequest;
+        boolean vary = machineMatch && settings.getBoolean(VARIETY_KEY, true);
         int level = machineMatch ? machineLevel(before.redTurn) : computerLevel;
         ComputerPlayer.Parameters parameters = customSearchParameters(level);
         int[] history = HceComputerPlayer.previousMoves(game, game.plyCount(), timeline);
@@ -2489,7 +2509,7 @@ public final class MainActivity extends Activity {
         puzzleWorker.execute(() -> {
             long started = SystemClock.elapsedRealtimeNanos();
             int[] move = opponent.choose(timeline, history, level, parameters, timeout,
-                    () -> request != computerRequest);
+                    () -> request != computerRequest, vary ? random : null);
             long searchNanos = SystemClock.elapsedRealtimeNanos() - started;
             runOnUiThread(() -> {
                 if (request == computerRequest && canComputerMove() && game.position() == before) {
@@ -2571,7 +2591,7 @@ public final class MainActivity extends Activity {
         switch (finished.outcome()) {
             case CHECKMATE: return VoiceCopy.checkmate(!finished.position().redTurn);
             case STALEMATE: return new VoiceCopy("困毙，" + winner);
-            case REPETITION: return VoiceCopy.REPETITION_DRAW;
+            case REPETITION: return finished.legacyRepetition() ? VoiceCopy.REPETITION_DRAW : VoiceCopy.LOOP_DRAW;
             case REPETITION_LOSS: return repetitionLoss(finished);
             case NO_CAPTURE_DRAW: return VoiceCopy.NO_CAPTURE_DRAW;
             case MOVE_LIMIT: return VoiceCopy.MOVE_LIMIT;
@@ -2580,6 +2600,7 @@ public final class MainActivity extends Activity {
     }
 
     private String repetitionWarning() {
+        if (game.drawWarning()) return VoiceCopy.DRAW_WARNING;
         Repetition.Ruling ruling = game.ruling();
         if (ruling == null || ruling.attack == Repetition.Attack.IDLE) return null;
         String subject = ruling.bothChecking ? "双方连续将军" :
